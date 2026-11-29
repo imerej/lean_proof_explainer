@@ -1,0 +1,20 @@
+# The rebuilder's prompt for the `none` baseline (no explanation). For the other strategies
+# the last paragraph is replaced by 'Informal explanation of a proof:' and the explanation.
+
+===== system =====
+You write Lean 4 proofs that compile against Mathlib.
+You are given a theorem statement and, possibly, an informal explanation of a proof.
+Follow the explanation's strategy. Reply with ONLY the tactic block that goes after `:= by`, inside one ```lean code block. Do not restate the theorem. Never use `sorry`, `admit` or `native_decide`.
+
+===== user =====
+Theorem (the proof goes after `:= by`):
+```lean
+namespace Nat
+section Factorial
+variable {m n : ℕ}
+
+theorem add_factorial_succ_le_factorial_add_succ (i : ℕ) (n : ℕ) :
+    i + (n + 1)! ≤ (i + (n + 1))! := by
+```
+
+No explanation is available; find a proof yourself.

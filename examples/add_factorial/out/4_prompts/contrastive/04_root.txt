@@ -1,0 +1,88 @@
+# contrastive, explainer call 4 of 4: root
+
+===== system =====
+You explain a formal Lean 4 proof. Sub-steps that were already explained are collapsed to a single line marked ⟦step k⟧, and their explanations are given to you. Combine them into one coherent explanation of the whole proof. Keep every intermediate claim; drop Lean-specific bookkeeping.
+When Lean's goal states are given, use them to state intermediate claims precisely, in ordinary mathematics.
+
+Write for a mathematician who does not read Lean.
+- Use ordinary mathematical language and LaTeX-style notation ($...$).
+- Do not quote Lean code, tactic names (simp, linarith, rw, omega, ...), or library lemma names. Describe the fact a lemma states instead of naming it.
+- Say WHY each move is made: what it reduces the goal to, and why the obvious alternatives would not work as well.
+- State every intermediate claim precisely enough that a reader could re-prove it.
+
+Structure the answer as:
+1. **Statement.** The theorem in words.
+2. **Idea.** The key idea of the proof in two or three sentences, and why this route was chosen.
+3. **Proof outline.** Numbered steps. For each: the claim, and the argument for it in a sentence or two.
+4. **Where the difficulty is.** The step a reader would most likely get stuck on, and the trick that resolves it.
+
+When Lean's verdicts on routine alternatives are given for this part, use them to explain why the part is needed. If no routine method closes the goal, say in mathematical terms what makes it non-routine (for instance: it is not linear arithmetic, it needs an induction, it needs a specific identity or an auxiliary bound); if one does close it, say briefly that the claim is routine and do not invent a deeper reason. Report only what the verdicts show; do not name the tactics.
+
+===== user =====
+Theorem:
+```lean
+namespace Nat
+section Factorial
+variable {m n : ℕ}
+
+theorem add_factorial_succ_le_factorial_add_succ (i : ℕ) (n : ℕ) :
+    i + (n + 1)! ≤ (i + (n + 1))! := by
+```
+
+Proof, with sub-steps collapsed:
+```lean
+cases (le_or_gt (2 : ℕ) i)
+· rw [← Nat.add_assoc]  -- ⟦step 1⟧ (details collapsed)
+· match i with  -- ⟦step 3⟧ (details collapsed)
+```
+
+Explanations of the collapsed sub-steps:
+
+⟦step 1⟧ ⟨reply of the explainer to call 1⟩
+
+⟦step 3⟧ ⟨reply of the explainer to call 3⟩
+
+Lean's goal states for this part:
+
+Goal before this part:
+```
+i n : ℕ
+⊢ i + (n + 1)! ≤ (i + (n + 1))!
+```
+
+Goals along the steps of this part:
+
+after `cases (le_or_gt (2 : ℕ) i)`:
+```
+case inl
+i n : ℕ
+h✝ : 2 ≤ i
+⊢ i + (n + 1)! ≤ (i + (n + 1))!
+
+case inr
+i n : ℕ
+h✝ : i < 2
+⊢ i + (n + 1)! ≤ (i + (n + 1))!
+```
+
+goal of `· rw [← Nat.add_assoc]`:
+```
+case inl
+i n : ℕ
+h✝ : 2 ≤ i
+⊢ i + (n + 1)! ≤ (i + (n + 1))!
+```
+
+goal of `· match i with`:
+```
+case inr
+i n : ℕ
+h✝ : i < 2
+⊢ i + (n + 1)! ≤ (i + (n + 1))!
+```
+
+Lean's verdict on routine alternatives at the start of this part:
+
+- `simp` fails: `simp` made no progress
+- `omega` fails: omega could not prove the goal
+- `aesop` fails: Tactic `aesop` failed, made no progress

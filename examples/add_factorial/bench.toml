@@ -1,0 +1,6 @@
+# One-theorem benchmark for the worked example in examples/add_factorial/README.md.
+# The same entry as in benchmarks/pilot.toml.
+
+[[theorem]]
+name = "Nat.add_factorial_succ_le_factorial_add_succ"
+file = "Mathlib/Data/Nat/Factorial/Basic.lean"

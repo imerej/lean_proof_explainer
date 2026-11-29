@@ -1,0 +1,19 @@
+Proof tree built by lpe.extract.parse_proof_tree (from indentation).
+Line numbers are 0-based lines of the dedented proof. Nodes marked with ⟦…⟧ get their own
+explainer call in the recursive/grounded/contrastive passes (they have at least one
+sub-step); the calls are made bottom-up in the order of the step numbers, root last.
+
+[root: whole proof]                                  ⟦root⟧
+  L0  cases (le_or_gt (2 : ℕ) i)
+  L1  · rw [← Nat.add_assoc]                         ⟦step 1⟧
+    L2  apply Nat.le_of_lt
+    L3  apply add_factorial_succ_lt_factorial_add_succ
+    L4  assumption
+  L5  · match i with                                 ⟦step 3⟧
+    L6  | 0 => simp
+    L7  | 1 =>                                       ⟦step 2⟧
+      L8  rw [← Nat.add_assoc, factorial_succ (1 + n), Nat.add_mul, Nat.one_mul, Nat.add_comm 1 n, Nat.add_le_add_iff_right]
+      L10 exact Nat.mul_pos n.succ_pos n.succ.factorial_pos
+    L11 | succ (succ n) => contradiction
+
+4 explainer calls per recursive pass (3 steps + root); flat makes 1.

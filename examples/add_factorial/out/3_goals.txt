@@ -1,0 +1,67 @@
+## Nat.add_factorial_succ_le_factorial_add_succ  (38 tactic states)
+
+i n : ℕ
+⊢ i + (n + 1)! ≤ (i + (n + 1))! 
+
+cases (le_or_gt (2 : ℕ) i)
+  │ [after]
+  │ case inl
+  │ i n : ℕ
+  │ h✝ : 2 ≤ i
+  │ ⊢ i + (n + 1)! ≤ (i + (n + 1))!
+  │ 
+  │ case inr
+  │ i n : ℕ
+  │ h✝ : i < 2
+  │ ⊢ i + (n + 1)! ≤ (i + (n + 1))!
+· rw [← Nat.add_assoc]
+  │ [goal of]
+  │ case inl
+  │ i n : ℕ
+  │ h✝ : 2 ≤ i
+  │ ⊢ i + (n + 1)! ≤ (i + (n + 1))!
+  apply Nat.le_of_lt
+    │ [after]
+    │ case inl
+    │ i n : ℕ
+    │ h✝ : 2 ≤ i
+    │ ⊢ i + (n + 1)! < (i + n + 1)!
+  apply add_factorial_succ_lt_factorial_add_succ
+    │ [after]
+    │ case inl
+    │ i n : ℕ
+    │ h✝ : 2 ≤ i
+    │ ⊢ 2 ≤ i
+  assumption
+    │ [after]
+    │ no goals remain
+· match i with
+  │ [goal of]
+  │ case inr
+  │ i n : ℕ
+  │ h✝ : i < 2
+  │ ⊢ i + (n + 1)! ≤ (i + (n + 1))!
+  | 0 => simp
+    │ [goal of]
+    │ i n : ℕ
+    │ h✝ : 0 < 2
+    │ ⊢ 0 + (n + 1)! ≤ (0 + (n + 1))!
+  | 1 =>
+    │ [goal of]
+    │ i n : ℕ
+    │ h✝ : 1 < 2
+    │ ⊢ 1 + (n + 1)! ≤ (1 + (n + 1))!
+    rw [← Nat.add_assoc, factorial_succ (1 + n), Nat.add_mul, Nat.one_mul, Nat.add_comm 1 n, Nat.add_le_add_iff_right]
+      │ [after]
+      │ i n : ℕ
+      │ h✝ : 1 < 2
+      │ ⊢ 1 ≤ (n + 1) * (n + 1)!
+    exact Nat.mul_pos n.succ_pos n.succ.factorial_pos
+      │ [after]
+      │ no goals remain
+  | succ (succ n) => contradiction
+    │ [goal of]
+    │ i n✝ n : ℕ
+    │ h✝ : n.succ.succ < 2
+    │ ⊢ n.succ.succ + (n✝ + 1)! ≤ (n.succ.succ + (n✝ + 1))!
+

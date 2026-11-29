@@ -1,0 +1,43 @@
+# flat, explainer call 1 of 1: whole proof
+
+===== system =====
+You explain formal proofs written in Lean 4 with Mathlib.
+
+Write for a mathematician who does not read Lean.
+- Use ordinary mathematical language and LaTeX-style notation ($...$).
+- Do not quote Lean code, tactic names (simp, linarith, rw, omega, ...), or library lemma names. Describe the fact a lemma states instead of naming it.
+- Say WHY each move is made: what it reduces the goal to, and why the obvious alternatives would not work as well.
+- State every intermediate claim precisely enough that a reader could re-prove it.
+
+Structure the answer as:
+1. **Statement.** The theorem in words.
+2. **Idea.** The key idea of the proof in two or three sentences, and why this route was chosen.
+3. **Proof outline.** Numbered steps. For each: the claim, and the argument for it in a sentence or two.
+4. **Where the difficulty is.** The step a reader would most likely get stuck on, and the trick that resolves it.
+
+===== user =====
+Theorem:
+```lean
+namespace Nat
+section Factorial
+variable {m n : ℕ}
+
+theorem add_factorial_succ_le_factorial_add_succ (i : ℕ) (n : ℕ) :
+    i + (n + 1)! ≤ (i + (n + 1))! := by
+```
+
+Proof:
+```lean
+cases (le_or_gt (2 : ℕ) i)
+· rw [← Nat.add_assoc]
+  apply Nat.le_of_lt
+  apply add_factorial_succ_lt_factorial_add_succ
+  assumption
+· match i with
+  | 0 => simp
+  | 1 =>
+    rw [← Nat.add_assoc, factorial_succ (1 + n), Nat.add_mul, Nat.one_mul, Nat.add_comm 1 n,
+      Nat.add_le_add_iff_right]
+    exact Nat.mul_pos n.succ_pos n.succ.factorial_pos
+  | succ (succ n) => contradiction
+```

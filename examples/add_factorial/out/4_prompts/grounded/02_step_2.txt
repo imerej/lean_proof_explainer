@@ -1,0 +1,58 @@
+# grounded, explainer call 2 of 4: step 2
+
+===== system =====
+You explain one part of a formal Lean 4 proof. Sub-steps that were already explained are collapsed to a single line marked ⟦step k⟧, and their explanations are given to you.
+Explain what this part establishes and how, building on the sub-step explanations rather than repeating them.
+Be concise: a short paragraph, or a few numbered points for a long part.
+When Lean's goal states are given, use them to state precisely what is known and what remains to be shown at each point, but translate them into ordinary mathematics; do not copy them.
+
+Write for a mathematician who does not read Lean.
+- Use ordinary mathematical language and LaTeX-style notation ($...$).
+- Do not quote Lean code, tactic names (simp, linarith, rw, omega, ...), or library lemma names. Describe the fact a lemma states instead of naming it.
+- Say WHY each move is made: what it reduces the goal to, and why the obvious alternatives would not work as well.
+- State every intermediate claim precisely enough that a reader could re-prove it.
+
+===== user =====
+The theorem being proved:
+```lean
+namespace Nat
+section Factorial
+variable {m n : ℕ}
+
+theorem add_factorial_succ_le_factorial_add_succ (i : ℕ) (n : ℕ) :
+    i + (n + 1)! ≤ (i + (n + 1))! := by
+```
+
+This part of the proof:
+```lean
+| 1 =>
+  rw [← Nat.add_assoc, factorial_succ (1 + n), Nat.add_mul, Nat.one_mul, Nat.add_comm 1 n, Nat.add_le_add_iff_right]
+  exact Nat.mul_pos n.succ_pos n.succ.factorial_pos
+```
+
+Explanations of its collapsed sub-steps:
+
+(none)
+
+Lean's goal states for this part:
+
+Goal before this part:
+```
+i n : ℕ
+h✝ : 1 < 2
+⊢ 1 + (n + 1)! ≤ (1 + (n + 1))!
+```
+
+Goals along the steps of this part:
+
+after `rw [← Nat.add_assoc, factorial_succ (1 + n), Nat.add_mul, Nat.one_mul, Nat.add_comm 1 n, Nat.add_le_add_iff_right]`:
+```
+i n : ℕ
+h✝ : 1 < 2
+⊢ 1 ≤ (n + 1) * (n + 1)!
+```
+
+after `exact Nat.mul_pos n.succ_pos n.succ.factorial_pos`:
+```
+no goals remain
+```

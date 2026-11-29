@@ -1,0 +1,30 @@
+## Nat.add_factorial_succ_le_factorial_add_succ
+
+whole proof
+  [non-routine: no standard closer finishes it]
+  - `simp` fails: `simp` made no progress
+  - `omega` fails: omega could not prove the goal
+  - `aesop` fails: Tactic `aesop` failed, made no progress
+  (not available in this file: linarith, nlinarith, norm_num, ring, positivity)
+
+· rw [← Nat.add_assoc]
+  [non-routine: no standard closer finishes it]
+  - `simp` fails: `simp` made no progress
+  - `omega` fails: omega could not prove the goal
+  - `aesop` fails: Tactic `aesop` failed, made no progress
+  (not available in this file: linarith, nlinarith, norm_num, ring, positivity)
+
+· match i with
+  [non-routine: no standard closer finishes it]
+  - `simp` fails: `simp` made no progress
+  - `omega` fails: omega could not prove the goal
+  - `aesop` fails: Tactic `aesop` failed, made no progress
+  (not available in this file: linarith, nlinarith, norm_num, ring, positivity)
+
+| 1 =>
+  [non-routine: no standard closer finishes it]
+  - `simp` runs but changes nothing
+  - `omega` fails: omega could not prove the goal
+  - `aesop` does not finish; leaves ⊢ 1 + (n + 1)! ≤ (1 + (n + 1))!
+  (not available in this file: linarith, nlinarith, norm_num, ring, positivity)
+
