@@ -341,6 +341,49 @@ help where binary rebuild success gives 0; (2) a leakage measure that needs no l
 the explanation is to a reader who has not seen the proof, which also catches paraphrased lemma names
 (ROADMAP items 19 and 21).
 
+## Readable presentation of formal proofs
+
+**Kambhamettu, Crichton, Welleck, Goldstein, Head.** *Explorable Proofs: Making Written Proofs Explorable
+by Grounding Them in Formal Representations.* arXiv:2604.02598 (v1 April 2026, v3 October 2026).
+<https://arxiv.org/abs/2604.02598>
+The authors take a theorem with a written proof, have a model formalize it in Lean, and link each step of
+the prose to its formal counterpart. A reader can then step through the proof with the state Lean
+computes at that step, try their own instances, and follow dependencies between steps. In a 16-person
+study, readers with these features answered comprehension questions more accurately and in more detail
+than with the static text. The direction is the opposite of ours (informal → formal, to support a reader),
+but the object is the same: a sentence-to-step alignment checked against real proof states.
+*Relevance to this repo:* our explanations could carry the same alignment. The recursive trace already
+knows which node each paragraph explains, and `lpe goals` gives the state there; publishing explanations
+with the goal state beside each paragraph (as the worked example in `examples/add_factorial` does for the
+prompts) would make them checkable by a reader, and a rebuilt proof could be labelled with the paragraph
+each part came from (ROADMAP item 22).
+
+**Zhu, Monticone, Welleck, Avigad.** *LeanArchitect: Automating Blueprint Generation for Humans and AI.*
+ITP 2026, LIPIcs 382, 25:1–25:16. <https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ITP.2026.25>
+Large Lean projects are planned with "blueprints": informal LaTeX statements and proof sketches linked to
+Lean declarations, kept in sync by hand. LeanArchitect extracts blueprint data from annotations in the
+Lean code, infers the dependency graph, and generates the LaTeX from it. Converting several existing
+projects exposed places where blueprint and code had drifted apart; a case study used it to coordinate a
+human–machine formalization of a multivariate Taylor theorem.
+*Relevance to this repo:* a blueprint is a structured explanation format (claims as nodes, dependencies
+as edges, a short informal proof per node), close to what the recursive pass produces per tree node. A
+`blueprint` output format for the recursive strategies (numbered claims with "uses: step k" edges
+instead of free prose) would test whether exposed structure helps the rebuilder more than fluent text,
+at equal content (ROADMAP item 23).
+
+**Patel, Bhattacharyya, Lu, Mehta, Voss, Norouzi, Ranade.** *LeanTutor: Towards a Verified AI
+Mathematical Proof Tutor.* arXiv:2601.17473, January 2026. <https://arxiv.org/abs/2601.17473>
+A tutor in which students write proofs in natural language and Lean checks them in the background: an
+autoformalizer translates the student's proof step by step, a next-step generator searches for the
+missing tactic, and a feedback generator turns the result into a hint. The paper also releases
+PeanoBench, 371 Natural Number Game proofs in paired natural-language and Lean form. Step-by-step
+formalization did better than whole-proof generation, and the authors name the assumption that each
+informal step maps to one tactic as the main limitation.
+*Relevance to this repo:* their informal → Lean half is our rebuild step done step by step against the
+current goal, which supports step-level reconstruction (ROADMAP item 4) as a second rebuild mode; their
+one-step-one-tactic limitation is a warning for it, since our tree nodes often span several tactics.
+PeanoBench is a possible easy split for checking the pipeline, but it is outside Mathlib's file layout.
+
 ## Not yet read / to follow up
 
 - arXiv:2603.24372 (formal–informal translation; the page could not be fetched on 2026-11-23).

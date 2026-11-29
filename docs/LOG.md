@@ -377,3 +377,63 @@ One entry per working session, newest last. Dates are Korea time.
 - `ruff check` with default rules reports ~30 style findings across the package (mostly import order and
   `re.S`-style aliases); worth one mechanical clean-up commit with a project ruff config, not mixed with
   behaviour changes.
+
+## 2026-11-30 (Mon) — worked example: one theorem through every stage
+
+The worked example requested for 2026-11-29 had not been started (that night went to consolidation), so it
+took priority over the Monday literature focus tonight; the literature share went to papers on presenting
+formal proofs to readers, which is what the example is for.
+
+**Changed**
+
+- New `examples/add_factorial/`: `Nat.add_factorial_succ_le_factorial_add_succ` from the pilot set, taken
+  through every stage of the pipeline. Chosen because it is the shortest pilot proof (12 lines) with real
+  structure (a case split on $2 \le i$, then a three-arm `match`, one arm needing a computation), its
+  mathematics can be checked by hand, and its Mathlib file has a small import closure. The README shows
+  the theorem with file, line and Mathlib revision; the proof tree with the explainer calls it implies;
+  the output of `lpe goals` and `lpe contrast`; the exact prompts of every explainer call for `flat`,
+  `recursive`, `grounded` and `contrastive`, node by node (recorded with a stand-in model, so the
+  children's explanations inside parent prompts are marked placeholders); and the rebuilder's prompt.
+- New `scripts/example.py` (called by `examples/add_factorial/run.sh`) writes all of this to `out/` and
+  renders the example's `README.md` from `README.in.md`, inlining the files, so the text cannot drift from
+  the commands. With `ANTHROPIC_API_KEY` set (or `--explainer`/`--reconstructor`) it also runs stage 5:
+  `lpe explain` per strategy, `lpe run` with `none,flat,recursive,grounded,contrastive` masked and
+  unmasked, `lpe report` and `lpe export --format records`. `decoy` is left out because a one-theorem
+  file has no donor. **Stage 5 has not been run: there was no API key.** The README says so where the
+  outputs will go.
+- Stage 5b of the example is a hand-written explanation by me, in the explainer's format and marked as
+  not tool output, with a proof written to follow it (`by_cases`/`obtain` and a doubling bound for
+  $i = 1$, unlike the original's `match` and rewrite chain). The script checks it through `LeanChecker`
+  (accepted) and reports its leakage (0/12 lemma names).
+- Fixed, found while reading the example's prompts: at a bullet `·`, Lean's info tree lists every open
+  goal, and `grounded`/`contrastive` prompts showed all of them as the bullet's "goal before", so the
+  explainer of the case $2 \le i$ was also shown the case $i < 2$. `goals.goals_before` now keeps only
+  the first goal for bullets, in both `annotate` and `step_view` (and so in `lpe goals`); the routine
+  alternatives of `contrast.py` were already tried on the first goal only.
+- Top-level README links the example and lists `examples/` and `scripts/example.py`.
+- `docs/literature.md`: new section on readable presentation of formal proofs: Kambhamettu et al. 2026
+  (Explorable Proofs), Zhu et al. 2026 (LeanArchitect), Patel et al. 2026 (LeanTutor). ROADMAP: item 1
+  points at the example as the cheapest first real data point; item 4 cites LeanTutor's step-wise result
+  and its one-step-one-tactic caveat; new items 22 (explanations published with the goal state beside each
+  paragraph, rebuilt proofs labelled by paragraph) and 23 (a blueprint-structured output format).
+
+**Verified**
+
+- `tests/test_example.py`: regenerating into a temporary directory reproduces the committed source-only
+  files (needs the Mathlib sources), and, with the module built, the goal states, verdicts, all prompts,
+  the hand-written check and the README byte for byte, with Lean asked again through a fresh cache. A
+  third test runs stage 5 with the API replaced by a stand-in whose rebuilder returns the original proof:
+  9 rows, all rebuilt, `report` and `export` written. Plumbing only. Without `lake` the Lean tests skip.
+- New test in `tests/test_goals.py` for the bullet fix (fails without it).
+- `python3 -m pytest -q`: 71 passed with Lean built (67 before tonight). `python3 -m lpe sanity
+  benchmarks/pilot.toml --jobs 2`: all 12 ok, after building the pilot closure from a fresh checkout with
+  `scripts/setup_lean.sh`.
+
+**Next**
+
+- With a key: `examples/add_factorial/run.sh`, commit `out/5_model/` and the regenerated README; this is
+  the first real explanation the project will have produced.
+- Item 10(a) `--explanations N` and item 19 (normalised leak matching) are still open from last week.
+- The example shows that `linarith`, `ring`, `norm_num`, `positivity` are unavailable in low-level files
+  like `Factorial/Basic`; the contrast verdicts for such files rest on three tactics. Worth a note in
+  `lpe report` or a per-file count of available alternatives.
