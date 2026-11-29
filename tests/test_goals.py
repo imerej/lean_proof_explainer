@@ -82,6 +82,26 @@ def test_annotate_shows_case_goals_and_step_results():
     assert annotate(root, states).startswith("Goal before this part")  # root falls back to the initial goal
 
 
+def test_bullet_shows_only_the_goal_it_focuses_on():
+    proof = "cases h\n· simp\n  exact a\n· exact b"
+    root = parse_proof_tree(proof)
+    cases, first, second = root.children
+    both = ["case inl\n⊢ P", "case inr\n⊢ Q"]
+    states = ProofStates(
+        [
+            TacticState(cases.line, cases.column, 0, 7, "Lean.Parser.Tactic.cases", ["⊢ P ∨ Q → R"], both),
+            TacticState(first.line, first.column, 2, 9, "Lean.cdot", both, ["case inr\n⊢ Q"]),
+            TacticState(first.children[0].line, 2, 2, 9, "Lean.Parser.Tactic.exact", ["case inl\n⊢ P'"], []),
+            TacticState(second.line, second.column, 3, 9, "Lean.cdot", ["case inr\n⊢ Q"], []),
+        ]
+    )
+    part = annotate(first, states)
+    assert "case inl" in part and "case inr" not in part.split("Goals along")[0]  # Lean listed both
+    whole = annotate(root, states)
+    assert whole.count("case inr") == 2  # after `cases`, and as the goal of the second bullet only
+    assert "goal of `· simp`:\n```\ncase inl\n⊢ P\n```" in whole
+
+
 def test_grounded_strategy_puts_goal_states_in_prompts():
     d = find_declaration(FIXTURE, "Toy.le_add_of_le")
     root = parse_proof_tree(d.proof)

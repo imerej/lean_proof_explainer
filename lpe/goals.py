@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field
@@ -190,20 +191,32 @@ def render_goals(goals: list[str], limit: int = 1500) -> str:
 _CASE_OPENERS = ("|", "·", ".", "case ", "next ", "_ ")
 
 
+def is_bullet(node: ProofNode) -> bool:
+    """A focusing bullet (`· tac` / `. tac`)."""
+    return re.match(r"[·.](\s|$)", node.text) is not None
+
+
+def goals_before(node: ProofNode, st: TacticState) -> list[str]:
+    """The goals a node works on when it starts. Lean records every open goal before a bullet,
+    but a bullet focuses on the first one and the others are not its business (the alternatives
+    of `contrast.py` are tried on that first goal too)."""
+    return st.before[:1] if is_bullet(node) else st.before
+
+
 def step_view(node: ProofNode, states: ProofStates) -> tuple[str, list[str]] | None:
     """("goal of"|"after", goals) for one step, or None when no state is attached to it."""
     st = states.for_node(node)
     if st is None:
         return None
     if node.text.startswith(_CASE_OPENERS):
-        return "goal of", st.before
+        return "goal of", goals_before(node, st)
     return "after", st.after
 
 
 def annotate(node: ProofNode, states: ProofStates) -> str:
     """Goal before a node, and the goal after each of its direct sub-steps, for prompts."""
     own = states.for_node(node)
-    before = own.before if own else (states.initial if node.line < 0 else None)
+    before = goals_before(node, own) if own else (states.initial if node.line < 0 else None)
     parts = []
     if before is not None:
         parts.append(f"Goal before this part:\n```\n{render_goals(before)}\n```")
