@@ -437,3 +437,53 @@ formal proofs to readers, which is what the example is for.
 - The example shows that `linarith`, `ring`, `norm_num`, `positivity` are unavailable in low-level files
   like `Factorial/Basic`; the contrast verdicts for such files rest on three tactics. Worth a note in
   `lpe report` or a per-file count of available alternatives.
+
+## 2026-12-01 (Tue) — proof tree checked against Lean's tactic positions
+
+Tuesday focus is proof-state grounding. The roadmap lists the indentation-built proof tree as the main
+weakness of the first version; tonight it is checked against Lean's info trees for the first time.
+
+**Changed**
+
+- `lpe/goals.py`: `unconfirmed_steps(root, states)` lists the steps of the indentation tree at whose line
+  and column Lean's info tree starts no tactic. Case alternatives (`| succ n ih =>`) and `calc` steps are
+  not tactics and are exempt. `lpe goals` marks such steps (`! Lean starts no tactic here`) and prints a
+  per-theorem count; `lpe goals --check-tree` exits with an error if any remain.
+- Run on the pilot, the check found two proofs whose tree was wrong: in
+  `Nat.sum_properDivisors_eq_one_iff_prime` an `apply` on its own line with its term and two arguments
+  indented below became an `apply` step with a fake sub-step (the lemma name) that had the two
+  arguments as fake sub-steps of its own, and in `Nat.totient_eq_iff_prime` a `refine` with its term on the next line became a step with a
+  child. The recursive strategies explained these fragments of a term as separate parts of the proof,
+  with no goal state attached.
+- `lpe/extract.py`: a line indented under a tactic whose argument is a term (`apply`, `refine`, `exact`,
+  `exacts`, `use`, `exists`, `convert`, `show`) now continues that term, unless the line above ends in
+  `by`, `=>` or `from`, which open a tactic block. Bullets are not affected (their indented lines are
+  real steps). With this, `lpe goals benchmarks/pilot.toml --check-tree` reports no unconfirmed step
+  on any of the 12 pilot theorems. The worked example's theorem has no such line, and its outputs are
+  unchanged.
+- `docs/literature.md`: ProofFlow (Cabral et al. 2025), on keeping a proof's dependency structure intact
+  when translating it; its point that structure must be right before it is translated is the reason for
+  tonight's check. ROADMAP item 11 gains their per-step dependency test as a structural check on rebuilt
+  proofs. README describes the check and qualifies the limitation on the indentation tree.
+
+**Verified**
+
+- New tests in `tests/test_goals.py`: multi-line `apply`/`refine` terms are joined, while `exact … by`
+  blocks and bullets keep their sub-steps; `unconfirmed_steps` on hand-made records flags a continuation
+  line and exempts alternatives and `calc` steps; with the pilot modules built, every pilot tree matches
+  Lean's tactic starts (fails on the old parser, which `lpe goals --check-tree` confirmed by reporting 3
+  and 1 unconfirmed steps on the two proofs above).
+- `python3 -m pytest -q`: 74 passed with Lean built. `python3 -m lpe sanity benchmarks/pilot.toml --jobs 2`:
+  all 12 ok, after building the pilot closure from a fresh checkout with `scripts/setup_lean.sh`.
+- Mock explainer smoke check: the recursive pass now makes 3 explainer calls on each of the two affected
+  theorems. No model API key was available, so there are still no real results; stage 5 of the worked
+  example remains pending.
+
+**Next**
+
+- The check confirms but does not repair. A step at a bullet whose tactic continues on the next line
+  (`· exact foo` then an indented argument) is still split; the check would flag it, and the fix would be
+  to rebuild the tree from the tactic spans (`end_line`/`end_col` are already recorded) when states exist.
+  Keep `recursive` and `grounded` on the same tree when doing so.
+- Run `--check-tree` on every new benchmark (item 9) before running models on it.
+- Still open from last week: item 10(a) `--explanations N`, item 19 normalised leak matching.

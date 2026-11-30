@@ -156,6 +156,22 @@ lines (walk the info trees, print states per tactic). If we need interactive ste
 alternative tactics at a node for contrastive "why" explanations, or step-level rebuilds without
 recompiling the file), Pantograph's goal-state API is the tool to adopt rather than growing our script.
 
+**Cabral, Do, Yu, Tai, Feng, Shen. *ProofFlow: A Dependency Graph Approach to Faithful Proof Autoformalization.* arXiv:2510.15981, 2025.**
+<https://arxiv.org/abs/2510.15981>
+Argues that whole-proof and step-by-step autoformalization both lose the logical structure of the
+informal argument: a Lean proof can compile while taking a shortcut that skips a step of the original.
+ProofFlow first builds a dependency DAG over the informal proof's steps (each step lists the earlier
+steps and hypotheses it uses), formalizes every node as a separate lemma, and only then fills in the
+tactics. Its benchmark (184 undergraduate problems with hand-checked DAGs, about 8 nodes each) scores
+each step by semantic faithfulness, syntactic validity and whether its dependencies match the reference
+DAG; the DAG pipeline scores 0.55 against 0.12 for whole-proof formalization, and an ablation without
+the DAG compiles more often but scores lower because steps reuse the wrong predecessors.
+*Relevance to this repo:* two points. (a) Structure has to be right before it is explained: our tree
+comes from indentation, and on the pilot it split two multi-line `apply`/`refine` terms into fake
+sub-steps (fixed 2026-12-01; `lpe goals --check-tree` now confirms every step against Lean's info tree).
+(b) Their per-step dependency check is a concrete form of ROADMAP item 11: for a rebuilt proof, ask not
+only whether it compiles but whether its `have`s depend on the same earlier facts as the original's.
+
 ## Contrastive explanation and checking claims against a tool
 
 **Press, Golubev. *Explaining Chess and Go in Natural Language.* arXiv:2610.23166, 2026.**
