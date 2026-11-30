@@ -18,7 +18,7 @@ from . import dataset, results
 from .contrast import DEFAULT_ALTERNATIVES, ContrastRunner, probe_targets, render_verdicts, verdict_summary
 from .explain import decoy_explanation, explain, leakage, mask_identifiers, pick_donor
 from .extract import find_declaration, parse_proof_tree
-from .goals import GoalExtractor, render_goals, step_view
+from .goals import GoalExtractor, render_goals, step_view, unconfirmed_steps
 from .lean_check import LeanChecker
 from .llm import LLM
 from .reconstruct import reconstruct
@@ -171,6 +171,7 @@ def cmd_contrast(args) -> None:
 def cmd_goals(args) -> None:
     """Print each proof step with Lean's goal state after it (what `grounded` shows the explainer)."""
     extractor = _goal_extractor(args)
+    bad = 0
     for entry, decl in load_bench(Path(args.bench), args.project):
         if args.theorem and entry["name"] != args.theorem:
             continue
@@ -180,12 +181,16 @@ def cmd_goals(args) -> None:
             print(f"goal extraction failed:\n{states.error}\n")
             continue
         print(render_goals(states.initial, limit=10**9), "\n")
+        root = parse_proof_tree(decl.proof)
+        unconfirmed = {id(n) for n in unconfirmed_steps(root, states)}
 
         def show(node, depth=0):
             for child in node.children:
                 view = step_view(child, states)
                 pad = "  " * depth
                 print(pad + child.text)
+                if id(child) in unconfirmed:
+                    print(pad + "  │ ! Lean starts no tactic here: probably a continuation line, not a step")
                 if view is None:
                     print(pad + "  │ (no state found)")
                 else:
@@ -195,8 +200,13 @@ def cmd_goals(args) -> None:
                         print(f"{pad}  │ {line}")
                 show(child, depth + 1)
 
-        show(parse_proof_tree(decl.proof))
+        show(root)
+        if unconfirmed:
+            print(f"tree check: {len(unconfirmed)} step(s) of the indentation tree are not tactic starts in Lean")
+            bad += 1
         print()
+    if bad and args.check_tree:
+        raise SystemExit(f"{bad} theorem(s) whose proof tree does not match Lean's tactic structure")
 
 
 # ------------------------------------------------------------------ run
@@ -525,6 +535,11 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--limit", type=int, default=1500, help="shorten states longer than this many characters")
     s.add_argument("--timeout", type=int, default=900)
     s.add_argument("--cache", default=".cache/llm", help="goal states are cached next to it, in <parent>/goals")
+    s.add_argument(
+        "--check-tree",
+        action="store_true",
+        help="exit with an error if a step of the indentation tree is not a tactic start in Lean",
+    )
     s.set_defaults(fn=cmd_goals)
 
     s = sub.add_parser("run", help="explain, reconstruct, and check")

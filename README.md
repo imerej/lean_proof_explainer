@@ -165,6 +165,10 @@ No training is done here, and no real export exists yet: the pilot has not been 
 Goal states come from `lean/GoalStates.lean`, a small Lean program that elaborates the theorem's file
 (truncated after the theorem, as the checker sees it) with info trees enabled and prints the goals before
 and after every tactic, the same data the editor's infoview shows. They are cached in `.cache/goals/`.
+`lpe goals` also checks the proof tree against them: every step of the tree should be a place where
+Lean starts a tactic (case alternatives and `calc` steps excepted). A step that is not is marked
+`! Lean starts no tactic here` (usually a continuation line taken for a sub-step), and
+`--check-tree` turns any such step into an error; on the pilot set none remain.
 
 The verdicts for `contrastive` come from `lean/TryTactics.lean`, which elaborates the same truncated file
 and, at the goal where each explained part starts (the claim of a `have … := by`, the goal of a case, the
@@ -223,7 +227,8 @@ tests/              unit tests and a core-Lean fixture (no Mathlib needed)
 
 ## Limitations of the first version
 
-- The proof tree comes from indentation, not from Lean's elaboration. Goal states (the `grounded`
+- The proof tree comes from indentation, not from Lean's elaboration (`lpe goals --check-tree` confirms
+  each step against Lean's tactic positions, but does not repair the tree). Goal states (the `grounded`
   strategy) are attached to tree nodes by the position of each node's first line, so a step whose tactic
   does not start at the beginning of its line (e.g. after `<;>` on a continuation) gets no state of its own.
   A focusing bullet (`·`) is shown only the first open goal, the one it works on.

@@ -230,3 +230,72 @@ def test_run_with_grounded_strategy_offline(tmp_path, monkeypatch, capsys):
     cli.main(["--project", str(project), "goals", str(bench), "--theorem", "Toy.add_comm'"])
     shown = capsys.readouterr().out
     assert "GOAL-MARKER" in shown and "induction n with" in shown
+
+
+def test_term_argument_on_following_lines_is_not_a_substep():
+    proof = (
+        "rw [foo]\n"
+        "apply\n"
+        "  bar_baz\n"
+        "    (qux_one (h.trans\n"
+        "      h'))\n"
+        "    (quux _ _)\n"
+        "refine\n"
+        "  ⟨fun n => ?_, rfl⟩\n"
+        "exact fun x => by\n"
+        "  simp\n"
+        "· exact h\n"
+        "  done"
+    )
+    root = parse_proof_tree(proof)
+    texts = [c.text for c in root.children]
+    assert texts == [
+        "rw [foo]",
+        "apply bar_baz (qux_one (h.trans h')) (quux _ _)",
+        "refine ⟨fun n => ?_, rfl⟩",
+        "exact fun x => by",
+        "· exact h",
+    ]
+    assert [c.text for c in root.children[3].children] == ["simp"]  # `by` opens a tactic block
+    assert [c.text for c in root.children[4].children] == ["done"]  # a bullet's tactics stay steps
+
+
+def test_unconfirmed_steps_flags_steps_lean_does_not_start():
+    from lpe.goals import unconfirmed_steps
+
+    proof = "have h : p := by\n  exact\n    foo bar\n  baz\ncases h with\n  | inl a => simp\ncalc a = b := by simp\n  _ = c := rfl"
+    root = parse_proof_tree(proof)
+    # Lean records tactics at: the `have` (0,0), `exact` (1,2), `cases` (4,0), `simp` (5,14), `calc` (6,0)
+    recs = [TacticState(l, c, l, c + 1, "k", ["G"], []) for l, c in [(0, 0), (1, 2), (4, 0), (5, 14), (6, 0)]]
+    bad = unconfirmed_steps(root, ProofStates(recs))
+    assert [n.text for n in bad] == ["baz"]  # alternatives and calc steps are not tactics
+
+
+_MATHLIB = PROJECT / ".lake" / "packages" / "mathlib"
+
+
+def _pilot():
+    import tomllib
+
+    bench = Path(__file__).resolve().parent.parent / "benchmarks" / "pilot.toml"
+    return tomllib.loads(bench.read_text(encoding="utf-8"))["theorem"]
+
+
+def _pilot_built() -> bool:
+    if shutil.which("lake") is None:
+        return False
+    lib = _MATHLIB / ".lake" / "build" / "lib" / "lean"
+    return all((lib / Path(t["file"]).with_suffix(".olean")).exists() for t in _pilot())
+
+
+@pytest.mark.skipif(not _pilot_built(), reason="needs the pilot's Mathlib modules built")
+def test_pilot_trees_match_lean_tactic_starts(tmp_path):
+    from lpe.goals import unconfirmed_steps
+
+    extractor = GoalExtractor(PROJECT, cache_dir=tmp_path)
+    for t in _pilot():
+        d = find_declaration(_MATHLIB / t["file"], t["name"])
+        states = extractor.states(d)
+        assert not states.error, t["name"]
+        bad = unconfirmed_steps(parse_proof_tree(d.proof), states)
+        assert not bad, (t["name"], [(n.line, n.text) for n in bad])

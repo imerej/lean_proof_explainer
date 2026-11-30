@@ -225,8 +225,10 @@ def parse_proof_tree(proof: str) -> ProofNode:
             continue
         width = len(raw) - len(raw.lstrip())
         text = raw.strip()
-        # A line that continues an unfinished term (open brackets, trailing operator) joins it.
-        if last is not None and _unfinished(last.text):
+        # A line that continues an unfinished term (open brackets, trailing operator) joins it,
+        # as does a deeper line under a tactic whose term argument spans several lines
+        # (`apply` / `refine` on a line of their own, then the term indented below).
+        if last is not None and (_unfinished(last.text) or (width > last.column and _term_continues(last.text))):
             last.text += " " + text
             continue
         # `| case =>` alternatives belong to the `induction/cases/match ... with` line above them,
@@ -255,6 +257,17 @@ def _unfinished(text: str) -> bool:
     code = _strip_comments(text)
     depth = sum(code.count(o) for o in "([{⟨") - sum(code.count(c) for c in ")]}⟩")
     return depth > 0 or code.rstrip().endswith((",", ":", "<;>", "←", "=", "+", "*", "∧", "∨", "→", "↔"))
+
+
+# Tactics whose argument is a term, so that lines indented under them continue the term rather
+# than being sub-steps (unless the term ends in `by`/`=>`, which opens a tactic block).
+_TERM_TACTICS = ("apply", "refine", "refine'", "exact", "exacts", "use", "exists", "convert", "show")
+
+
+def _term_continues(text: str) -> bool:
+    code = _strip_comments(text).rstrip()
+    first = code.split(maxsplit=1)[0] if code else ""
+    return first in _TERM_TACTICS and not code.endswith(("by", "=>", "from"))
 
 
 IDENT_RE = re.compile(r"(?<![\w.'])([A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)+|[a-z][a-z0-9']*(?:_[a-z0-9']+)+)(?![\w'])")

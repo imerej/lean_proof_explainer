@@ -229,3 +229,37 @@ def annotate(node: ProofNode, states: ProofStates) -> str:
     if steps:
         parts.append("Goals along the steps of this part:\n\n" + "\n\n".join(steps))
     return "\n\n".join(parts)
+
+
+# ---------------------------------------------------------------- checking the tree against Lean
+
+
+def _is_calc_step(node: ProofNode, parent: ProofNode) -> bool:
+    return _code(parent.text).startswith("calc") or node.text.startswith("_ ")
+
+
+def _code(text: str) -> str:
+    return text.split("--", 1)[0].strip()
+
+
+def unconfirmed_steps(root: ProofNode, states: ProofStates) -> list[ProofNode]:
+    """Steps of the indentation tree at which Lean's info tree records no tactic.
+
+    `extract.parse_proof_tree` reads the structure off indentation. Every step it reports should
+    be a place where Lean starts elaborating a tactic; a step with no tactic record at its exact
+    line and column is most likely a continuation line of the step above it (a term argument
+    spread over several lines) that the parser mistook for a sub-step. Case alternatives
+    (`| succ n ih =>`) and `calc` steps are not tactics and are not reported.
+    """
+    starts = {(t.line, t.col) for t in states.tactics}
+    out: list[ProofNode] = []
+
+    def walk(node: ProofNode) -> None:
+        for child in node.children:
+            exempt = child.text.startswith("|") or _is_calc_step(child, node)
+            if not exempt and (child.line, child.column) not in starts:
+                out.append(child)
+            walk(child)
+
+    walk(root)
+    return out
