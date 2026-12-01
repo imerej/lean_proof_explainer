@@ -51,6 +51,11 @@ class LLM:
     def set_mock(self, fn: Callable[[str, list[dict]], str]) -> None:
         self._mock = fn
 
+    def sampled(self, temperature: float, sample: int) -> "Sampled":
+        """This model with every call made at `temperature` as sample number `sample`, so that
+        code calling `chat(system, user)` draws an independent, separately cached sample."""
+        return Sampled(self, temperature, sample)
+
     def chat(self, system: str, user: str, temperature: float = 0.0, sample: int = 0) -> str:
         messages = [{"role": "user", "content": user}]
         key = hashlib.sha256(
@@ -107,6 +112,20 @@ class LLM:
             u = data.get("usage", {})
             return data["choices"][0]["message"]["content"], u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
         raise ValueError(f"unknown provider {self.provider!r}")
+
+
+class Sampled:
+    """A view of an `LLM` whose `chat` uses a fixed temperature and sample index."""
+
+    def __init__(self, llm: LLM, temperature: float, sample: int):
+        self.llm, self.temperature, self.sample = llm, temperature, sample
+
+    def chat(self, system: str, user: str) -> str:
+        return self.llm.chat(system, user, temperature=self.temperature, sample=self.sample)
+
+    @property
+    def usage(self) -> Usage:
+        return self.llm.usage
 
 
 def _need(var: str) -> str:

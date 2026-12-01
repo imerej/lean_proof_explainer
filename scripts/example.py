@@ -231,7 +231,8 @@ def stage_handwritten(decl: Declaration, example: Path) -> str | None:
         lines += ["", res.errors[:3000]]
     lines += [
         f"Leakage of the explanation: {leak.identifiers_leaked}/{leak.identifiers_total} of the original "
-        f"proof's lemma names appear verbatim ({leak.rate:.0%}); code blocks: {leak.code_blocks}; "
+        f"proof's lemma names appear verbatim ({leak.rate:.0%}), {leak.identifiers_leaked_loose} counting "
+        f"spelled-out forms such as `add assoc` ({leak.rate_loose:.0%}); code blocks: {leak.code_blocks}; "
         f"Lean-only notation: {', '.join(leak.notation) or 'none'}",
         "",
         "The rebuilder's prompt for this explanation (what `lpe run` would send):",

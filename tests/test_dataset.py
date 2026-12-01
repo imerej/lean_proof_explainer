@@ -65,6 +65,48 @@ def test_candidates_pool_identical_text_and_skip_non_explanations():
     assert [c.text for c in with_masked] == ["A", "[lemma] B", "C"]
 
 
+def test_masked_rows_score_the_explanation_as_written():
+    raw = "use le_trans twice"
+    rows = [
+        row(text=raw, success=True, leak=0.5),
+        row(text="use [lemma] twice", masked=True, success=False, explanation_raw=raw),
+        row(strategy="recursive", text="clean", success=True),
+        row(strategy="recursive", text="clean", masked=True, success=True, explanation_raw="clean"),
+        row(strategy="grounded", text="unpaired", success=True),
+        row(strategy="grounded", text="[lemma] old", masked=True, success=True),  # no explanation_raw: skipped
+    ]
+    cfg = dataset.RewardConfig(lam=0.0)
+    by_text = {c.text: c for c in dataset.candidates(rows, cfg)}
+    assert set(by_text) == {raw, "clean", "unpaired"}
+    assert by_text[raw].scores == [1.0] and by_text[raw].masked_scores == [0.0]
+    assert by_text[raw].record()["success_masked"] == 0.0 and by_text[raw].record()["masked_rows"] == 1
+    masked = {c.text: c.reward for c in dataset.candidates(rows, dataset.RewardConfig(lam=0.0, success="masked"))}
+    assert masked == {raw: 0.0, "clean": 1.0}  # "unpaired" has no masked row and is left out
+    both = {c.text: c.reward for c in dataset.candidates(rows, dataset.RewardConfig(lam=0.0, success="min"))}
+    assert both == {raw: 0.0, "clean": 1.0}
+    with pytest.raises(ValueError):
+        dataset.candidates(rows, dataset.RewardConfig(success="masked"), include_masked=True)
+    with pytest.raises(ValueError):
+        dataset.RewardConfig(success="sometimes")
+
+
+def test_masked_only_candidate_takes_its_leak_from_the_raw_text():
+    raw = "apply le trans, then le_trans again"
+    r = row(text="apply [lemma], then [lemma] again", masked=True, explanation_raw=raw, proof="exact le_trans h h'")
+    (cand,) = dataset.candidates([r], dataset.RewardConfig(success="masked"))
+    assert cand.text == raw and cand.leak_rate == 1.0 and cand.leak_rate_loose == 1.0
+
+
+def test_loose_leak_penalty():
+    r = row(text="by the le-trans lemma", leak=0.0, proof="exact le_trans h h'")
+    (verbatim,) = dataset.candidates([r], dataset.RewardConfig(lam=0.5))
+    (loose,) = dataset.candidates([r], dataset.RewardConfig(lam=0.5, loose_leak=True))
+    assert verbatim.leak_rate == 0.0 and verbatim.leak_rate_loose == 1.0  # computed when the row lacks it
+    assert verbatim.reward == 1.0 and loose.reward == pytest.approx(0.5)
+    gated = dataset.RewardConfig(lam=0.0, leak_gate=0.5, loose_leak=True)
+    assert dataset.candidates([r], gated)[0].reward == 0.0
+
+
 def test_best_of_n_and_pairs():
     rows = [
         row("T", "flat", "long explanation that works", True, 0.0),
@@ -186,6 +228,14 @@ def test_run_then_export(tmp_path, monkeypatch, capsys):
     assert sorted(r["reward"] for r in gated) == [0.0, 0.0, 1.0, 1.0]  # no leakage: the gate never fires
     assert len(export("--format", "records", "--include-masked")) == 4  # mock text has no names: masking is a no-op
     assert "4 candidate explanations of 2 theorems" in capsys.readouterr().out
+    # Masked rows keep the text as written; masking is a no-op here, so masked success equals unmasked.
+    assert all(r["explanation_raw"] == r["explanation"] for r in rows if r["masked"])
+    masked = export("--format", "records", "--success", "masked")
+    assert sorted((r["success_unmasked"], r["success_masked"], r["masked_rows"]) for r in masked) == [
+        (0.0, 0.0, 1), (0.0, 0.0, 1), (1.0, 1.0, 1), (1.0, 1.0, 1),
+    ]  # fmt: skip
+    with pytest.raises(SystemExit):
+        export("--format", "records", "--success", "min", "--include-masked")
 
     # Rows from before `run` stored statement and proof are completed from the benchmark.
     old = tmp_path / "old.jsonl"
@@ -196,3 +246,69 @@ def test_run_then_export(tmp_path, monkeypatch, capsys):
     out = tmp_path / "from_old.jsonl"
     cli.main(["--project", str(project), "export", str(old), "--format", "sft", "--bench", str(bench), "--out", str(out)])
     assert [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()] == sft
+
+
+def test_sampled_view_passes_temperature_and_index():
+    from lpe.llm import LLM
+
+    llm = LLM("mock:x", cache_dir=None)
+    seen = []
+    llm.chat = lambda system, user, temperature=0.0, sample=0: seen.append((temperature, sample)) or "t"
+    assert llm.sampled(0.7, 3).chat("s", "u") == "t"
+    assert seen == [(0.7, 3)]
+
+
+def test_several_explanations_per_theorem(tmp_path, monkeypatch, capsys):
+    """`run --explanations 3`: three explanation samples per strategy, each rebuilt; resumable; the
+    report adds a best-of-n table; export pools them into separate candidates."""
+    project = tmp_path / "lean"
+    mathlib = project / ".lake" / "packages" / "mathlib"
+    mathlib.mkdir(parents=True)
+    shutil.copy(FIXTURE, mathlib / "Toy.lean")
+    bench = tmp_path / "bench.toml"
+    bench.write_text('[[theorem]]\nname = "Toy.le_add_of_le"\nfile = "Toy.lean"\n', encoding="utf-8")
+    real_llm = cli.LLM
+    drawn = []
+
+    def explainer(system, messages):
+        drawn.append(len(drawn))
+        return f"explanation {len(drawn) - 1}" + (" GOOD" if len(drawn) == 2 else "")
+
+    def rebuilder(system, messages):
+        if "GOOD" in messages[0]["content"]:
+            return f"```lean\n{find_declaration(FIXTURE, 'Toy.le_add_of_le').proof}\n```"
+        return "```lean\nrfl\n```"
+
+    def fake_llm(spec, cache_dir=None):
+        llm = real_llm(spec, cache_dir=None)
+        llm.set_mock(explainer if spec == "mock:explainer" else rebuilder)
+        return llm
+
+    monkeypatch.setattr(cli, "LLM", fake_llm)
+    monkeypatch.setattr(cli, "LeanChecker", FakeChecker)
+    results = tmp_path / "results.jsonl"
+    argv = [
+        "--project", str(project), "run", str(bench), "--explainer", "mock:explainer",
+        "--reconstructor", "mock:rebuilder", "--strategies", "none,flat", "--mask", "off",
+        "--feedback", "0", "--explanations", "3", "--out", str(results),
+    ]  # fmt: skip
+    cli.main(argv)
+    rows = [json.loads(line) for line in results.read_text(encoding="utf-8").splitlines()]
+    flat = [r for r in rows if r["strategy"] == "flat"]
+    assert [r["explanation_sample"] for r in flat] == [0, 1, 2]
+    assert [r["success"] for r in flat] == [False, True, False]
+    assert all(r["explainer_temperature"] == 1.0 for r in flat)
+    assert [r["explanation_sample"] for r in rows if r["strategy"] == "none"] == [0]
+    cli.main(argv)  # resuming redoes nothing
+    assert len(drawn) == 3 and len(results.read_text(encoding="utf-8").splitlines()) == 4
+
+    capsys.readouterr()
+    cli.main(["report", str(results)])
+    report = capsys.readouterr().out
+    assert "| flat | no | 1 | 0 | 0% |" in report  # main table: first sample only
+    assert "| flat | no | 1 | 3 | 33% | 1/1 (100%) |" in report
+
+    out = tmp_path / "sft.jsonl"
+    cli.main(["--project", str(project), "export", str(results), "--format", "sft", "--out", str(out)])
+    (sft,) = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert sft["messages"][-1]["content"] == "explanation 1 GOOD"

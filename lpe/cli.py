@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import tomllib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -227,7 +227,8 @@ def _print_check_stats(checker) -> None:
 
 def _explanation_for(i: int, strategy: str, bench, files, explainer, goals, runner, args):
     """The explanation of theorem `i` under `strategy`, or a one-line reason why it cannot be made
-    (no goal states or no verdicts for `grounded`/`contrastive`)."""
+    (no goal states or no verdicts for `grounded`/`contrastive`). `explainer` may be a sampled view
+    (`LLM.sampled`)."""
     decl = bench[i][1]
     if strategy == "decoy":
         return decoy_explanation(bench[pick_donor(files, i)][1], explainer), None
@@ -269,21 +270,33 @@ def cmd_run(args) -> None:
     bench = list(load_bench(Path(args.bench), project))
     files = [entry["file"] for entry, _ in bench]
     lock = threading.Lock()
+    if args.explanations < 1:
+        raise SystemExit("--explanations must be at least 1")
+    temperature = args.explainer_temperature
+    if temperature is None:
+        temperature = 0.0 if args.explanations == 1 else 1.0
+    if args.explanations > 1 and temperature == 0.0:
+        print("note: --explanations > 1 at temperature 0 may give identical explanations", flush=True)
+
+    masks = [False, True] if args.mask == "both" else [args.mask == "on"]
 
     def run_theorem(i: int, fh) -> None:
         """All strategies for one theorem, in order. Workers own whole theorems, so the goal-state
         and verdict extraction for a theorem is never started twice at once."""
         entry, decl = bench[i]
         for strategy in strategies:
-            for masked in ([False, True] if args.mask == "both" else [args.mask == "on"]):
+            # Several explanation samples only for strategies that write about this theorem.
+            n_expl = args.explanations if strategy not in ("none", "decoy") else 1
+            for k, masked in [(k, m) for k in range(n_expl) for m in masks]:
                 # Masking removes the theorem's own lemma names; it is meaningless for the
                 # baseline and for a decoy explanation written about another theorem.
                 if strategy in ("none", "decoy") and masked:
                     continue
-                if (entry["name"], strategy, masked) in done:
+                if (entry["name"], strategy, masked, k) in done:
                     continue
                 t0 = time.monotonic()
-                ex, skipped = _explanation_for(i, strategy, bench, files, explainer, goals, runner, args)
+                view = explainer.sampled(temperature, k) if explainer else None
+                ex, skipped = _explanation_for(i, strategy, bench, files, view, goals, runner, args)
                 if ex is None:
                     print(f"! {entry['name']:<40} {strategy:<10} skipped, {skipped}", flush=True)
                     continue
@@ -313,14 +326,16 @@ def cmd_run(args) -> None:
                     feedback=args.feedback,
                     all_samples=args.all_samples,
                     seconds=time.monotonic() - t0,
+                    explanation_sample=k,
+                    explainer_temperature=temperature,
                 )
                 mark = "✓" if rec.success else "✗"
                 with lock:
                     fh.write(json.dumps(row, ensure_ascii=False) + "\n")
                     fh.flush()
                     print(
-                        f"{mark} {entry['name']:<40} {strategy:<10} masked={masked!s:<5} "
-                        f"leak={leak.rate:.0%} attempts={len(rec.attempts)}",
+                        f"{mark} {entry['name']:<40} {strategy:<10}{f' #{k}' if n_expl > 1 else ''} masked={masked!s:<5} "
+                        f"leak={leak.rate:.0%}/{leak.rate_loose:.0%} attempts={len(rec.attempts)}",
                         flush=True,
                     )
 
@@ -352,26 +367,35 @@ def _label(key: tuple) -> str:
 
 
 def cmd_report(args) -> None:
-    rows = results.read_all(args.results)
+    all_rows = results.read_all(args.results)
+    # Every section but the last compares strategies on one explanation per theorem: the first sample.
+    rows = [r for r in all_rows if r.get("explanation_sample", 0) == 0]
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in rows:
         groups[(r["strategy"], r["masked"])].append(r)
     ordered = sorted(groups.items(), key=lambda kv: (STRATEGY_ORDER.get(kv[0][0], 9), kv[0][1]))
     print(
-        "| strategy | masked | n | rebuilt | success | 95% CI | mean leak | mean chars | explainer calls | Lean notation |"
+        "| strategy | masked | n | rebuilt | success | 95% CI | mean leak | loose leak | mean chars | explainer calls "
+        "| Lean notation |"
     )
-    print("|---|---|---|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|---|---|---|---|")
     for (strategy, masked), rs in ordered:
         n = len(rs)
         ok = sum(r["success"] for r in rs)
         lo, hi = wilson_interval(ok, n)
         print(
             f"| {strategy} | {'yes' if masked else 'no'} | {n} | {ok} | {ok / n:.0%} | {lo:.0%}–{hi:.0%} | "
-            f"{sum(r['leak_rate'] for r in rs) / n:.0%} | {sum(r['explanation_chars'] for r in rs) / n:.0f} | "
+            f"{sum(r['leak_rate'] for r in rs) / n:.0%} | {_mean_pct(rs, 'leak_rate_loose')} | "
+            f"{sum(r['explanation_chars'] for r in rs) / n:.0f} | "
             f"{sum(r['explainer_calls'] for r in rs) / n:.1f} | "
             f"{sum(bool(r.get('lean_notation')) for r in rs) / n:.0%} |"
         )
-    print("\n95% CI: Wilson score interval over theorems.")
+    print(
+        "\n95% CI: Wilson score interval over theorems. Leak: share of the proof's lemma names in the text the"
+        " rebuilder saw, verbatim (lower bound) and loose, i.e. also spelled out as `add pow`, `AddPow`, ..."
+        " (upper bound; – for rows written before it was recorded)."
+    )
+    _report_masking(rows)
 
     # pass@k, when some rows drew more than one sample.
     max_k = max((len(r.get("sample_success") or [None]) for r in rows), default=1)
@@ -434,6 +458,65 @@ def cmd_report(args) -> None:
             " within each section. With few theorems the bootstrap interval is too narrow; trust p. A result"
             " that is not significant is unresolved, not evidence of no effect."
         )
+    _report_explanation_samples(all_rows)
+
+
+def _report_explanation_samples(rows: list[dict]) -> None:
+    """With `run --explanations N`: how much choosing among several explanations could help."""
+    if not any(r.get("explanation_sample", 0) for r in rows):
+        return
+    groups: dict[tuple, dict[str, list[bool]]] = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r["strategy"] not in ("none", "decoy"):
+            groups[(r["strategy"], r["masked"])][r["theorem"]].append(bool(r["success"]))
+    print("\nSeveral explanations per theorem (all samples, not only the first):\n")
+    print("| strategy | masked | theorems | explanations | rebuilt per explanation | some explanation rebuilt |")
+    print("|---|---|---|---|---|---|")
+    for (strategy, masked), by_thm in sorted(groups.items(), key=lambda kv: (STRATEGY_ORDER.get(kv[0][0], 9), kv[0][1])):
+        outcomes = [o for v in by_thm.values() for o in v]
+        some = sum(any(v) for v in by_thm.values())
+        print(
+            f"| {strategy} | {'yes' if masked else 'no'} | {len(by_thm)} | {len(outcomes)} | "
+            f"{sum(outcomes) / len(outcomes):.0%} | {some}/{len(by_thm)} ({some / len(by_thm):.0%}) |"
+        )
+    print(
+        "\nsome explanation rebuilt: an oracle upper bound for best-of-n selection; choosing the explanation"
+        " without knowing the rebuild outcome (for training, `lpe export --format sft`) can only do worse."
+    )
+
+
+def _mean_pct(rows: list[dict], key: str) -> str:
+    vals = [r[key] for r in rows if r.get(key) is not None]
+    return f"{sum(vals) / len(vals):.0%}" if vals else "–"
+
+
+def _report_masking(rows: list[dict]) -> None:
+    """Per strategy, how often an explanation rebuilds with and without its lemma names. An
+    explanation that rebuilds only unmasked was carried by the names it quotes."""
+    pairs: dict[str, dict[str, dict[bool, bool]]] = defaultdict(lambda: defaultdict(dict))
+    for r in rows:
+        if r["strategy"] not in ("none", "decoy"):
+            pairs[r["strategy"]][r["theorem"]][bool(r["masked"])] = bool(r["success"])
+    lines = []
+    for strategy in sorted(pairs, key=lambda k: STRATEGY_ORDER.get(k, 9)):
+        both = [v for v in pairs[strategy].values() if len(v) == 2]
+        if not both:
+            continue
+        count = Counter((v[False], v[True]) for v in both)
+        lines.append(
+            f"| {strategy} | {len(both)} | {count[(True, True)]} | {count[(True, False)]} | "
+            f"{count[(False, True)]} | {count[(False, False)]} |"
+        )
+    if not lines:
+        return
+    print("\nMasking (theorems with both a masked and an unmasked row of the strategy):\n")
+    print("| strategy | n | both | unmasked only | masked only | neither |")
+    print("|---|---|---|---|---|---|")
+    print("\n".join(lines))
+    print(
+        "\nunmasked only: the explanation rebuilt while it named the proof's lemmas but not with the names"
+        " replaced by [lemma]; the names, not the explanation, may have carried the rebuild."
+    )
 
 
 # ------------------------------------------------------------------ export
@@ -452,7 +535,15 @@ def cmd_export(args) -> None:
                 raise ValueError(f"{theorem} is not in {args.bench}")
             return decls[theorem].statement_in_context, decls[theorem].proof
 
-    cfg = dataset.RewardConfig(lam=args.lam, notation_penalty=args.notation_penalty, leak_gate=args.leak_gate)
+    if args.include_masked and args.success != "unmasked":
+        raise SystemExit("--include-masked turns masked rows into candidates of their own; it needs --success unmasked")
+    cfg = dataset.RewardConfig(
+        lam=args.lam,
+        notation_penalty=args.notation_penalty,
+        leak_gate=args.leak_gate,
+        success=args.success,
+        loose_leak=args.loose_leak,
+    )
     cands = dataset.candidates(rows, cfg, include_masked=args.include_masked, lookup=lookup)
     if args.format == "records":
         records = [c.record() for c in cands]
@@ -561,6 +652,18 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="draw every sample even after one succeeds (costlier; gives unbiased pass@k in the report)",
     )
+    s.add_argument(
+        "--explanations",
+        type=int,
+        default=1,
+        help="explanations drawn per theorem and strategy (distinct samples, each rebuilt; for best-of-n export)",
+    )
+    s.add_argument(
+        "--explainer-temperature",
+        type=float,
+        default=None,
+        help="explainer sampling temperature (default 0 with one explanation, 1 with several)",
+    )
     s.add_argument("--min-children", type=int, default=1)
     s.add_argument("--timeout", type=int, default=900)
     s.add_argument("--cache", default=".cache/llm")
@@ -598,6 +701,18 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--notation-penalty", type=float, default=0.0, help="subtracted when Lean-only notation appears")
     s.add_argument(
         "--leak-gate", type=float, default=None, help="leak rate above which a rebuild earns no success credit"
+    )
+    s.add_argument(
+        "--success",
+        choices=dataset.SUCCESS_MODES,
+        default="unmasked",
+        help="which rebuilds the reward credits: unmasked, masked (the explanation with its lemma names replaced "
+        "by [lemma]; needs runs with --mask both or on), or min of the two",
+    )
+    s.add_argument(
+        "--loose-leak",
+        action="store_true",
+        help="penalise the loose leak rate (names also spelled out as `add pow`, `AddPow`) instead of the verbatim one",
     )
     s.add_argument("--min-reward", type=float, default=0.5, help="sft: keep a theorem's best only if it reaches this")
     s.add_argument("--min-margin", type=float, default=0.5, help="pairs: minimum reward difference")

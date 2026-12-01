@@ -116,3 +116,29 @@ def test_run_and_report_with_decoy(tmp_path, monkeypatch, capsys):
     assert "| decoy | no | 2 | 0 | 0% |" in report
     assert "Gain over the decoy control" in report
     assert "- flat: +2 / -0  (n=2)" in report
+
+
+def test_report_masking_and_loose_leak(tmp_path, capsys):
+    def r(theorem, strategy, masked, success, loose=None):
+        row = {"theorem": theorem, "strategy": strategy, "masked": masked, "success": success,
+               "leak_rate": 0.0, "explanation_chars": 10, "explainer_calls": 1, "lean_notation": []}  # fmt: skip
+        if loose is not None:
+            row["leak_rate_loose"] = loose
+        return row
+
+    rows = [
+        r("A", "none", False, False),
+        r("A", "flat", False, True, 0.5), r("A", "flat", True, False, 0.0),
+        r("B", "flat", False, True, 0.25), r("B", "flat", True, True, 0.0),
+        r("C", "flat", False, False, 0.0),  # no masked row: not in the masking table
+        r("A", "recursive", False, True),  # written before loose leakage was recorded
+    ]  # fmt: skip
+    out = tmp_path / "results.jsonl"
+    out.write_text("".join(json.dumps(x) + "\n" for x in rows), encoding="utf-8")
+    cli.main(["report", str(out)])
+    report = capsys.readouterr().out
+    assert "| flat | no | 3 | 2 | 67% |" in report and "| 0% | 25% | 10 |" in report  # verbatim, loose leak
+    assert "| recursive | no | 1 | 1 | 100% |" in report and "| 0% | – | 10 |" in report
+    assert "| strategy | n | both | unmasked only | masked only | neither |" in report
+    assert "| flat | 2 | 1 | 1 | 0 | 0 |" in report
+    assert "| recursive | 1 |" not in report

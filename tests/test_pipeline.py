@@ -71,6 +71,23 @@ def test_leakage_and_masking():
     assert leakage(d, masked).identifiers_leaked == 0
 
 
+def test_loose_leakage_catches_spelled_out_names():
+    d = find_declaration(FIXTURE, "Toy.le_add_of_le")
+    for text in ("by le-trans", "the Le Trans lemma", "LeTrans", r"$\mathrm{le\_add\_right}$", "nat le trans"):
+        leak = leakage(d, text)
+        assert leak.identifiers_leaked == 0 and leak.identifiers_leaked_loose == 1, text
+        masked = mask_identifiers(d, text)
+        assert "[lemma]" in masked and leakage(d, masked).identifiers_leaked_loose == 0, masked
+    # Not a mention: the words inside longer words, other words in between, LaTeX commands.
+    for text in ("a triangle trans-formation", "le and trans", "$a \\le b$, transitivity", "settle transfers"):
+        assert leakage(d, text).identifiers_leaked_loose == 0, text
+        assert mask_identifiers(d, text) == text
+    # The loose count includes every verbatim mention.
+    leaky = "Use Nat.le_trans with the fact le_add_right."
+    assert leakage(d, leaky).identifiers_leaked == leakage(d, leaky).identifiers_leaked_loose == 2
+    assert leakage(d, leaky).rate_loose == leakage(d, leaky).rate
+
+
 # ------------------------------------------------------------ explanation
 
 

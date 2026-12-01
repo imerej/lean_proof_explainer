@@ -4,7 +4,7 @@ written to follow it, handwritten/proof.lean. Checked by the same checker `lpe r
 compiled, with `#print axioms` and the sorry/admit/native_decide ban).
 
 Lean's verdict on handwritten/proof.lean: accepted
-Leakage of the explanation: 0/12 of the original proof's lemma names appear verbatim (0%); code blocks: 0; Lean-only notation: none
+Leakage of the explanation: 0/12 of the original proof's lemma names appear verbatim (0%), 0 counting spelled-out forms such as `add assoc` (0%); code blocks: 0; Lean-only notation: none
 
 The rebuilder's prompt for this explanation (what `lpe run` would send):
 

@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from dataclasses import dataclass, field
 
 from .extract import Declaration, ProofNode, lemma_identifiers, parse_proof_tree
@@ -254,10 +255,15 @@ class Leakage:
     identifiers_leaked: int
     code_blocks: int
     notation: list[str] = field(default_factory=list)  # Lean-only notation found in the text
+    identifiers_leaked_loose: int = 0  # also counting spelled-out forms (`add pow`, `AddPow`, `add\_pow`)
 
     @property
     def rate(self) -> float:
         return self.identifiers_leaked / self.identifiers_total if self.identifiers_total else 0.0
+
+    @property
+    def rate_loose(self) -> float:
+        return self.identifiers_leaked_loose / self.identifiers_total if self.identifiers_total else 0.0
 
 
 def leakage(decl: Declaration, text: str) -> Leakage:
@@ -265,10 +271,17 @@ def leakage(decl: Declaration, text: str) -> Leakage:
 
     A high rate means the explanation may be a disguised copy of the code, so
     reconstruction success would say little about understanding.
+
+    Two counts: the verbatim one (the name as Lean spells it) is a lower bound; the loose one
+    also counts the name with its separators changed or dropped and in any case (`add pow`,
+    `add-pow`, `AddPow`, LaTeX `add\\_pow`), the paraphrases an explainer trained against the
+    verbatim count could learn. The loose count is an upper bound: a name made of ordinary
+    words (`and_self`) also matches prose that happens to contain them in order.
     """
     idents = lemma_identifiers(decl.proof)
     leaked = {i for i in idents if any(_mentions(text, form) for form in _forms(i))}
-    return Leakage(len(idents), len(leaked), text.count("```"), notation_marks(text))
+    loose = {i for i in idents if any(_loose_re(form).search(text) for form in _forms(i))}
+    return Leakage(len(idents), len(leaked), text.count("```"), notation_marks(text), len(loose | leaked))
 
 
 # Notation that belongs to Lean's goal display rather than to mathematical writing. Goal states
@@ -292,9 +305,14 @@ def notation_marks(text: str) -> list[str]:
 def mask_identifiers(decl: Declaration, text: str) -> str:
     """Replace any library identifier from the original proof (and any code block) in `text`."""
     text = re.sub(r"```.*?```", "[code removed]", text, flags=re.S)
-    for ident in sorted(lemma_identifiers(decl.proof), key=len, reverse=True):
+    idents = sorted(lemma_identifiers(decl.proof), key=len, reverse=True)
+    for ident in idents:
         for form in _forms(ident):
             text = re.sub(rf"(?<![\w'\\]){re.escape(form)}(?![\w'])", "[lemma]", text)
+    # Then the spelled-out forms the loose leak count sees, so that masking removes what it counts.
+    for ident in idents:
+        for form in _forms(ident):
+            text = _loose_re(form).sub("[lemma]", text)
     return text
 
 
@@ -307,3 +325,24 @@ def _forms(ident: str) -> list[str]:
 def _mentions(text: str, form: str) -> bool:
     # The backslash guard keeps LaTeX such as \le or \sum from counting as a mention.
     return re.search(rf"(?<![\w'\\]){re.escape(form)}(?![\w'])", text) is not None
+
+
+# Between two parts of a name in a paraphrase: nothing, spaces, `_`, `-`, `.`, or LaTeX's `\_`.
+_LOOSE_SEP = r"(?:[ \t_\-.]|\\_){0,3}"
+
+
+def _name_parts(form: str) -> list[str]:
+    """`Nat.natAbs_mul'` -> ['nat', 'nat', 'abs', 'mul']: split at dots, underscores, primes and
+    lower-to-upper case changes, lowercased."""
+    parts = []
+    for chunk in re.split(r"[._']+", form):
+        parts += re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", chunk).lower().split()
+    return parts
+
+
+@lru_cache(maxsize=4096)
+def _loose_re(form: str) -> re.Pattern:
+    """Matches `form` with its separators changed or dropped, in any case (see `leakage`)."""
+    body = _LOOSE_SEP.join(re.escape(p) for p in _name_parts(form))
+    # Not inside a longer word, and not a LaTeX command (`\le`).
+    return re.compile(rf"(?<![^\W_])(?<!\\){body}(?![^\W_])", re.I)

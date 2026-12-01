@@ -76,7 +76,7 @@ def repair_tail(path: Path | str) -> str | None:
 
 
 def row_key(row: dict) -> tuple:
-    return (row["theorem"], row["strategy"], row["masked"])
+    return (row["theorem"], row["strategy"], row["masked"], row.get("explanation_sample", 0))
 
 
 def make_row(
@@ -95,6 +95,8 @@ def make_row(
     feedback: int,
     all_samples: bool,
     seconds: float,
+    explanation_sample: int = 0,
+    explainer_temperature: float = 0.0,
 ) -> dict:
     """The row `run` writes for one rebuild. `text` is the explanation as the rebuilder saw it
     (after masking); `ex.text` is what the explainer wrote."""
@@ -105,6 +107,9 @@ def make_row(
         "strategy": strategy,
         "masked": masked,
         "explainer": explainer if strategy != "none" else None,
+        # Which of the explainer's samples this is (`run --explanations N`), and at what temperature.
+        "explanation_sample": explanation_sample,
+        "explainer_temperature": explainer_temperature if strategy != "none" else None,
         "reconstructor": reconstructor,
         "success": rec.success,
         "first_success": rec.first_success,
@@ -118,9 +123,14 @@ def make_row(
         "explanation_chars": len(text),
         "leak_rate": round(leak.rate, 3),
         "leaked_identifiers": leak.identifiers_leaked,
+        "leak_rate_loose": round(leak.rate_loose, 3),
+        "leaked_identifiers_loose": leak.identifiers_leaked_loose,
         "proof_identifiers": leak.identifiers_total,
         "lean_notation": leak.notation,
         "explanation": text,
+        # What the explainer wrote, before masking; lets `lpe export` score an explanation by
+        # whether it rebuilds with its lemma names removed.
+        "explanation_raw": ex.text if masked else None,
         "statement": decl.statement_in_context,
         "proof": decl.proof,
         "trace": ex.trace,

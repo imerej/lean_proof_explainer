@@ -45,11 +45,16 @@ For each theorem and each strategy:
 | `contrastive` | as `grounded`, plus Lean's verdict on routine alternatives (`simp`, `omega`, `linarith`, `nlinarith`, `norm_num`, `ring`, `positivity`, `aesop`) tried on the goal each explained part starts from, so the explanation can say why the part is needed or that it is routine |
 
 and, for `flat`/`recursive`/`grounded`/`contrastive`, a **masked** variant in which every library lemma name from the original
-proof (and any code block) is removed from the explanation.
+proof (and any code block) is removed from the explanation, verbatim or spelled out (`le trans`, `LeTrans`,
+`le\_trans`).
 
 Reported per strategy: rebuild success rate, theorems gained/lost against the `none` baseline
 and against the `decoy` control,
-**leakage** (fraction of the proof's lemma names that appear verbatim in the explanation), explanation length,
+**leakage** (fraction of the proof's lemma names that appear in the explanation: verbatim, a lower bound,
+and loose, also counting names with their separators changed or dropped and in any case, such as `add pow`,
+`add-pow`, `AddPow`; an upper bound, since a name made of ordinary words can match plain prose), how often
+an explanation rebuilds unmasked but not masked (the names, not the explanation, may have carried the
+rebuild), explanation length,
 the number of explainer calls, and how often Lean-only notation (`⊢`, coercion arrows, hypothesis names
 like `h₁`, `.succ`-style projections) appears in the explanation, which matters once goal states are in the prompts.
 
@@ -129,6 +134,13 @@ python -m lpe report results/pilot.jsonl
 A weaker rebuilder than explainer is deliberate: a strong rebuilder can often prove mid-sized lemmas
 without help, which hides the effect of the explanation.
 
+`--explanations N` draws N explanations per theorem and strategy (sampled at `--explainer-temperature`,
+default 1 when N > 1; each a separately cached sample) and rebuilds each one; rows record
+`explanation_sample`. The report's comparisons use the first sample only, and a last table gives, per
+strategy, the share of explanations that rebuilt and how often at least one did (an upper bound for
+best-of-n selection). `export` treats every sample as its own candidate, so `--format sft` chooses among
+them.
+
 Other commands:
 
 ```bash
@@ -150,11 +162,15 @@ python -m lpe export results/pilot.jsonl --format sft   --out data/sft.jsonl   -
 python -m lpe export results/pilot.jsonl --format pairs --out data/pairs.jsonl --min-margin 0.5
 ```
 
-Each explanation of a theorem (unmasked rows of `flat`, `recursive`, `grounded`, `contrastive`; rows with
+Each explanation of a theorem (rows of `flat`, `recursive`, `grounded`, `contrastive`; rows with
 identical text are pooled) gets **reward = success − λ·leak_rate − μ·[Lean notation]** (`--lam`, default
 0.5; `--notation-penalty`, default 0). Success is the fraction of successful samples when the run used
-`--all-samples`, otherwise 0/1. `--leak-gate g` gives no success credit to an explanation that leaks more
-than a fraction g of the proof's lemma names. `records` lists every candidate with its reward; `sft` keeps
+`--all-samples`, otherwise 0/1. Masked rows are pooled with the explanation as written (rows keep it as
+`explanation_raw`), so each candidate has an unmasked and, if the run masked, a masked success;
+`--success unmasked|masked|min` chooses which one the reward credits. Crediting the masked rebuild means
+quoting lemma names, however spelled, cannot raise the reward. `--leak-gate g` gives no success credit
+to an explanation that leaks more than a fraction g of the proof's lemma names, and `--loose-leak` makes
+the penalty and the gate use the loose leak rate. `records` lists every candidate with its reward; `sft` keeps
 the best explanation per theorem (if its reward reaches `--min-reward`, default 0.5) as a chat example
 whose input is the one-pass `flat` prompt, so explanations built bottom-up can be distilled into a
 one-pass explainer; `pairs` writes (chosen, rejected) explanations of the same theorem whose rewards
@@ -180,8 +196,8 @@ remaining goal is shown), or "fails" (with the first line of Lean's error). Chan
 
 All model calls are cached in `.cache/llm/`, so re-running or re-reporting is free. Each result row in
 the JSONL file keeps the full explanation, the per-node trace of the recursive pass, and the final
-candidate proof. `run` resumes an existing results file (rows already present for a theorem, strategy
-and mask setting are not redone; `--overwrite` starts afresh). If a run was interrupted half-way through
+candidate proof. `run` resumes an existing results file (rows already present for a theorem, strategy,
+mask setting and explanation sample are not redone; `--overwrite` starts afresh). If a run was interrupted half-way through
 writing a row, `report` and `export` skip that incomplete last row with a warning, and the next `run`
 removes it and redoes that row.
 

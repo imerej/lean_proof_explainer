@@ -15,9 +15,18 @@ gets no credit for its rebuild at all (success term 0), as in the leakage gate o
 Rows become *candidates*: one per (theorem, explanation text). Rows with the same text (the
 same explanation rebuilt in two runs, or by two rebuilders) are pooled and their rewards averaged.
 Only explanations written about the theorem count: `none` has no text, and a `decoy` explanation
-is about another theorem. Masked rows are left out by default, because their text was edited
-after the fact (lemma names replaced by `[lemma]`) and is not something an explainer should learn
-to write.
+is about another theorem.
+
+Masked rows (the rebuilder saw the explanation with the proof's lemma names replaced by
+`[lemma]`) are pooled with the explanation as written, which rows record as `explanation_raw`,
+and give it a second score: does it still rebuild without the names? `success` chooses what the
+reward credits: `unmasked` (default), `masked`, or `min` (both must hold). A reward on masked
+success cannot be raised by quoting lemma names, however they are spelled; a reward on unmasked
+success with a verbatim leak penalty can (Sorg et al. 2025 on gamed type-check rewards), which is
+what `loose_leak` (penalise the loose leak rate, see `explain.leakage`) also guards against.
+With `include_masked`, masked rows instead become candidates of their own, with the `[lemma]`
+holes in the text (and so do rows written before `explanation_raw` existed); such text is not
+something an explainer should learn to write, so this is off by default.
 
 Three output formats:
 
@@ -42,7 +51,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Callable, Iterable
 
-from .explain import flat_prompt
+from .explain import flat_prompt, leakage
 
 # Strategies whose explanation text is about the theorem in the row.
 EXPLAINING = ("flat", "recursive", "grounded", "contrastive")
@@ -53,6 +62,15 @@ class RewardConfig:
     lam: float = 0.5  # weight of the leak rate
     notation_penalty: float = 0.0  # subtracted when Lean-only notation appears
     leak_gate: float | None = None  # above this leak rate, the rebuild counts for nothing
+    success: str = "unmasked"  # which rebuilds are credited: "unmasked", "masked" or "min" of the two
+    loose_leak: bool = False  # penalise (and gate on) the loose leak rate instead of the verbatim one
+
+    def __post_init__(self):
+        if self.success not in SUCCESS_MODES:
+            raise ValueError(f"success must be one of {SUCCESS_MODES}, not {self.success!r}")
+
+
+SUCCESS_MODES = ("unmasked", "masked", "min")
 
 
 def success_score(row: dict) -> float:
@@ -79,17 +97,35 @@ class Candidate:
     text: str
     leak_rate: float
     lean_notation: list[str]
+    leak_rate_loose: float = 0.0
     strategies: list[str] = field(default_factory=list)  # every strategy that produced this text
     explainers: list[str] = field(default_factory=list)
     reconstructors: list[str] = field(default_factory=list)
     masked: bool = False
-    scores: list[float] = field(default_factory=list)  # one per pooled row
+    scores: list[float] = field(default_factory=list)  # one per pooled unmasked row
+    masked_scores: list[float] = field(default_factory=list)  # one per pooled masked row
+    credit: float = 0.0  # the success term of the reward, per RewardConfig.success
     baseline: bool | None = None  # did `none` rebuild this theorem? None if no such row
     reward: float = 0.0
 
     @property
     def score(self) -> float:
         return sum(self.scores) / len(self.scores) if self.scores else 0.0
+
+    @property
+    def masked_score(self) -> float | None:
+        return sum(self.masked_scores) / len(self.masked_scores) if self.masked_scores else None
+
+    def credited(self, mode: str) -> float | None:
+        """The success term under `mode`, or None if the rows needed for it are missing."""
+        unmasked = self.score if self.scores else None
+        if mode == "unmasked":
+            return unmasked
+        if mode == "masked":
+            return self.masked_score
+        if unmasked is None or self.masked_score is None:
+            return None
+        return min(unmasked, self.masked_score)
 
     @property
     def id(self) -> str:
@@ -104,9 +140,13 @@ class Candidate:
             "proof": self.proof,
             "explanation": self.text,
             "reward": round(self.reward, 4),
-            "success": round(self.score, 4),
+            "success": round(self.credit, 4),
+            "success_unmasked": round(self.score, 4) if self.scores else None,
+            "success_masked": None if self.masked_score is None else round(self.masked_score, 4),
             "rows": len(self.scores),
+            "masked_rows": len(self.masked_scores),
             "leak_rate": self.leak_rate,
+            "leak_rate_loose": self.leak_rate_loose,
             "lean_notation": self.lean_notation,
             "strategies": self.strategies,
             "explainers": self.explainers,
@@ -125,10 +165,13 @@ def candidates(
     include_masked: bool = False,
     lookup: Lookup | None = None,
 ) -> list[Candidate]:
-    """Pool result rows into scored candidates, in first-seen order.
+    """Pool result rows into scored candidates, in first-seen order. Candidates without the rows
+    `cfg.success` needs (no masked row, for `masked`) are left out.
 
     Rows written before `run` recorded `statement` and `proof` need `lookup` to recover them;
     without it such rows raise a `ValueError` naming the theorem."""
+    if include_masked and cfg.success != "unmasked":
+        raise ValueError("include_masked makes masked rows candidates of their own; use success='unmasked'")
     rows = list(rows)
     baseline: dict[str, bool] = {}
     for r in rows:
@@ -136,9 +179,13 @@ def candidates(
             baseline[r["theorem"]] = baseline.get(r["theorem"], False) or bool(r.get("success"))
     pooled: dict[tuple[str, str], Candidate] = {}
     for r in rows:
-        if r.get("strategy") not in EXPLAINING or (r.get("masked") and not include_masked):
+        if r.get("strategy") not in EXPLAINING:
             continue
-        text = r.get("explanation") or ""
+        # A masked row scores the explanation as written (`explanation_raw`) without its names.
+        as_masked = bool(r.get("masked")) and not include_masked
+        if as_masked and r.get("explanation_raw") is None:
+            continue  # written before rows kept the unmasked text: nothing to pool it with
+        text = (r.get("explanation_raw") if as_masked else r.get("explanation")) or ""
         if not text.strip():
             continue
         key = (r["theorem"], text)
@@ -152,26 +199,40 @@ def candidates(
                         "pass the benchmark with --bench"
                     )
                 statement, proof = lookup(r["theorem"], r.get("file", ""))
+            leak = leakage(SimpleNamespace(proof=proof), text)
+            if as_masked:  # the row's own leak figures are of the masked text
+                leak_rate, leak_loose, notation = leak.rate, leak.rate_loose, leak.notation
+            else:
+                leak_rate = float(r.get("leak_rate", leak.rate))
+                leak_loose = r.get("leak_rate_loose")
+                leak_loose = leak.rate_loose if leak_loose is None else float(leak_loose)
+                notation = list(r.get("lean_notation") or [])
             cand = pooled[key] = Candidate(
                 theorem=r["theorem"],
                 file=r.get("file", ""),
                 statement=statement,
                 proof=proof,
                 text=text,
-                leak_rate=float(r.get("leak_rate", 0.0)),
-                lean_notation=list(r.get("lean_notation") or []),
-                masked=bool(r.get("masked")),
+                leak_rate=leak_rate,
+                lean_notation=notation,
+                leak_rate_loose=leak_loose,
+                masked=bool(r.get("masked")) and not as_masked,
                 baseline=baseline.get(r["theorem"]),
             )
-        cand.scores.append(success_score(r))
+        (cand.masked_scores if as_masked else cand.scores).append(success_score(r))
         for attr, value in (("strategies", r["strategy"]), ("explainers", r.get("explainer")),
                             ("reconstructors", r.get("reconstructor"))):  # fmt: skip
             values = getattr(cand, attr)
             if value and value not in values:
                 values.append(value)
-    out = list(pooled.values())
-    for c in out:
-        c.reward = reward(c.score, c.leak_rate, c.lean_notation, cfg)
+    out = []
+    for c in pooled.values():
+        credit = c.credited(cfg.success)
+        if credit is None:
+            continue
+        c.credit = credit
+        c.reward = reward(credit, c.leak_rate_loose if cfg.loose_leak else c.leak_rate, c.lean_notation, cfg)
+        out.append(c)
     return out
 
 
