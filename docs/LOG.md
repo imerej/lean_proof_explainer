@@ -487,3 +487,62 @@ weakness of the first version; tonight it is checked against Lean's info trees f
   Keep `recursive` and `grounded` on the same tree when doing so.
 - Run `--check-tree` on every new benchmark (item 9) before running models on it.
 - Still open from last week: item 10(a) `--explanations N`, item 19 normalised leak matching.
+
+## 2026-12-02 (Wed) — paraphrase-aware leakage, masked-success reward, several explanations per theorem
+
+Wednesday focus is explanation strategies. Before any strategy is trained against the export's reward,
+two gaps in that reward had to close, both carried over from last week: the leak count only saw lemma
+names spelled exactly as in Lean (ROADMAP item 19), and best-of-n could only choose among strategies, one
+explanation each (item 10(a)).
+
+**Changed**
+
+- `lpe/explain.py`: `leakage` now also gives a loose count, which matches a lemma name with its
+  separators changed or dropped and in any case (`add pow`, `add-pow`, `AddPow`, LaTeX `add\_pow`, the
+  full dotted name as `nat add pow`). Verbatim is a lower bound, loose an upper bound (a name made of
+  ordinary words can match prose). Masking removes the loose forms too, so a masked explanation no longer
+  passes a spelled-out name to the rebuilder.
+- Result rows record `leak_rate_loose`, and masked rows keep the explanation as written
+  (`explanation_raw`). `lpe report` has a "loose leak" column and a table per strategy of theorems rebuilt
+  with and without masking ("unmasked only" = the names may have carried the rebuild).
+- `lpe export`: masked rows are pooled with the explanation as written and give each candidate a masked
+  success. `--success unmasked|masked|min` chooses what the reward credits and `--loose-leak` penalises
+  (and gates on) the loose rate. Crediting the masked rebuild removes the incentive to quote names in any
+  spelling, rather than only detecting it; Turpin et al. 2025 show how quietly models learn around a
+  detector that is part of the reward, and Sorg et al. 2025 show it for type-check rewards.
+- `lpe run --explanations N` (`--explainer-temperature`, default 1 when N > 1): N explanation samples per
+  theorem and strategy, each a separately cached call (`LLM.sampled`), each rebuilt; rows record
+  `explanation_sample`, and resuming skips samples already done. The report's comparisons stay on the
+  first sample; a last table gives the share of explanations that rebuilt and how often at least one did
+  (the oracle bound for best-of-n). `export` treats each sample as a candidate.
+- The worked example's hand-written check now prints the loose count as well (0/12, as verbatim).
+- `docs/literature.md`: Turpin et al. 2025 (verbalising reward hacking), FaithformBench (Cornish et al.
+  2026, formalizers that "silently correct" invalid steps) and claimcheck (Amster et al. 2026,
+  back-translation without seeing the target). ROADMAP item 3 takes FaithformBench's design: keep a
+  corruption only if Lean refutes the corrupted claim, and count rebuilds that succeed anyway; item 19 now
+  holds only the measurement still to be done.
+
+**Verified**
+
+- New tests: loose matches and non-matches (words inside longer words, other words in between, LaTeX
+  commands), loose ⊇ verbatim, masking of loose forms; masked pooling under the three `--success` modes,
+  leak of a candidate seen only through masked rows, `--loose-leak` penalty and gate; the report's loose
+  column (with `–` for old rows) and masking table; `run --explanations 3` with a mock explainer (three
+  rows, resume redoes nothing, report table, `sft` picks the one sample that rebuilt).
+- `python3 -m pytest -q`: 81 passed with Lean built (74 before). `python3 -m lpe sanity
+  benchmarks/pilot.toml --jobs 2`: all 12 ok, after building the pilot closure from a fresh checkout with
+  `scripts/setup_lean.sh`; `lpe goals benchmarks/pilot.toml --check-tree` passes.
+  `examples/add_factorial/run.sh --no-model` regenerates the example with only the leakage line changed.
+- Mock end-to-end run on the example's theorem (`none,flat,recursive`, `--mask both`, `--explanations 2`)
+  through `run`, `report` and `export --success masked`. Plumbing only: no model API key was available,
+  so there are still no real results, and stage 5 of the worked example is still pending.
+
+**Next**
+
+- With a key: the worked example's stage 5, then the pilot (item 1) with `--explanations 2` so item 19's
+  measurements (loose vs. verbatim leak, unmasked-only rebuilds, false positives of the loose match) come
+  from the same run.
+- Item 3 with FaithformBench's check that a corruption is false in Lean; this needs only the goal states
+  and `TryTactics`-style refutation, both of which exist.
+- Still open from yesterday: rebuild the tree from Lean's tactic spans for bullets whose tactic continues
+  on the next line.

@@ -22,8 +22,13 @@ item numbers are kept, so the log can refer to them.
    inequality, drop a hypothesis, delete a step), and rebuild. If success does not drop, the rebuilder
    is not following the explanation. Motivated by the local perturbations of Gui et al. 2026. Include
    near-miss corruptions (off-by-one bounds, slightly weaker hypotheses), the analogue of the "nearby
-   negatives" of Press & Golubev 2026.
-   *Measure:* success(real) − success(corrupted), per theorem.
+   negatives" of Press & Golubev 2026. FaithformBench (Cornish et al. 2026) shows strong formalizers
+   "silently correct" invalid steps, so expect a capable rebuilder to do the same; borrow their check
+   that a corruption is real: formalize the corrupted claim as a `have` at the node's goal and keep it
+   only if Lean refutes it (proves its negation with a routine tactic), so a "corruption" that is still
+   true is not counted.
+   *Measure:* success(real) − success(corrupted), per theorem; the share of rebuilds that succeed despite
+   a verified-false claim (silent correction).
 
 4. **Step-level reconstruction with diagnosis.** Rebuild one sub-proof (`have` block, case) at a time
    from its node explanation, with the rest of the proof fixed. This localizes *which* node's
@@ -50,9 +55,8 @@ item numbers are kept, so the log can refer to them.
    `git log` dates in the Mathlib checkout, to separate explanation from memorisation.
 
 10. **Distillation loop.** `lpe export` (see Done) writes rewarded explanations, best-of-n SFT examples
-    with the one-pass `flat` prompt as input, and preference pairs. Still missing: (a) several explanation
-    samples per theorem and strategy (an explainer `--explanations N` with distinct sample indices, so
-    best-of-n chooses among more than the strategies); (b) a fine-tuning run of a small open explainer on
+    with the one-pass `flat` prompt as input, and preference pairs; `run --explanations N` (see Done) gives
+    best-of-n several samples per strategy to choose from. Still missing: (b) a fine-tuning run of a small open explainer on
     the `sft` export, then (c) a second round in which the fine-tuned model is the explainer, as in the
     chess recipe. *Measure:* masked rebuild success of the fine-tuned one-pass explainer against the
     teacher's `flat` and `recursive` on held-out theorems (item 9), at equal leakage.
@@ -112,13 +116,14 @@ item numbers are kept, so the log can refer to them.
     per check on the pilot against the cold checker, with identical verdicts on a set of right and wrong
     candidates.
 
-19. **Paraphrase-aware leakage before any RL.** The leak rate matches lemma names verbatim, so an
-    explainer optimised on the export's reward could learn to paraphrase names (`add_pow` as "add-pow")
-    or spell tactics in prose. Sorg et al. 2025 show type-check rewards being gamed the same way. Add a
-    normalised match (case, separators, dot components) and report the gap between masked and unmasked
-    rebuild per explanation; use the masked success in the reward (a reward variant `success_masked`).
-    *Measure:* leak rate under the normalised match vs. the verbatim one on the pilot explanations; how
-    often an explanation rebuilds unmasked but not masked.
+19. **Paraphrase-aware leakage: measure it.** The loose leak count, the masking table in `lpe report` and
+    `lpe export --success masked|min` exist (see Done); nothing has been measured. On the first real
+    pilot run: leak rate loose vs. verbatim per strategy (a gap means explanations spell names out), how
+    often an explanation rebuilds unmasked but not masked, and a hand check of 20 loose-only matches for
+    false positives (names made of ordinary words). If the false-positive rate is high, restrict the
+    loose match to names with at least one token that is not an English word.
+    *Measure:* as above; then whether best-of-n under `--success masked` picks different explanations
+    than under `--success unmasked`.
 
 20. **Reward design check.** Before training on the export, compare reward variants (linear λ, the
     leak gate of CARD (Luo et al. 2026), masked success) by how they rank the pilot's explanations against
@@ -172,3 +177,10 @@ item numbers are kept, so the log can refer to them.
 - 2026-12-01 — Proof tree checked against Lean: multi-line `apply`/`refine`/`exact` terms are joined
   into one step (two pilot proofs had them split into fake sub-steps), and `lpe goals [--check-tree]`
   reports any tree step at which Lean's info tree starts no tactic.
+- 2026-12-02 — Paraphrase-aware leakage (item 19, code part): a loose leak count that also matches lemma
+  names with separators changed or dropped and in any case, masking that removes those forms too, a
+  "loose leak" column and a masked-vs-unmasked table in `lpe report`, and `lpe export --success
+  unmasked|masked|min` / `--loose-leak` (masked rows now keep the explanation as written).
+- 2026-12-02 — `run --explanations N` / `--explainer-temperature` (item 10(a)): several explanation
+  samples per theorem and strategy, each rebuilt and exported as its own candidate; `lpe report` keeps its
+  comparisons on the first sample and adds a best-of-n table.

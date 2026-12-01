@@ -81,6 +81,32 @@ away). Success should be complemented by a "followed the explanation" check: com
 structure and goal chain with the original's (ROADMAP item 11), and report how often successful rebuilds
 only arrive after repair rounds that change the overall plan.
 
+**Cornish, Ghinassi, Yeh, Liu, Xu, Yin, Wagner, Li, Teh, Ong. *FaithformBench: Benchmarking Faithfulness of Mathematical Chain-of-Thought Autoformalisation.* arXiv:2608.10916, 2026.**
+<https://arxiv.org/abs/2608.10916>
+Valid reasoning steps from ProcessBench are perturbed into invalid ones; both versions are autoformalized
+into Lean, and a prover tries to prove each formal statement and its negation, so faithfulness is decided
+by Lean, not a judge. Two failures are counted: a valid step whose formalization is refuted, and an invalid
+step whose formalization is proved ("silent correction"). Over 12,784 steps and eight formalizers, silent
+correction is widespread, and the formalizers best at preserving valid steps correct invalid ones most
+often. Read in part (first pages verbatim).
+*Relevance to this repo:* silent correction is exactly what a strong rebuilder can do with a corrupted
+explanation: prove the theorem anyway, ignoring the wrong claim. It is the reason the corrupted-step
+control (ROADMAP item 3) is needed before a rebuild counts as evidence that the explanation was followed,
+and their perturb-then-check-with-Lean design is a ready template for generating the corruptions.
+
+**Amster, Baker, Henniger, An, Graciolli, Amin. *claimcheck: Measuring and Improving Specification Faithfulness.* arXiv:2610.17358, 2026.**
+<https://arxiv.org/abs/2610.17358>
+Judges whether a formal statement (Dafny contracts; Lean, Isabelle and Rocq theorems) matches a natural
+language requirement in two steps: one model back-translates the formal artifact into English without
+seeing the requirement, and a second compares requirement and back-translation. Over a 3,234-row benchmark
+in which a third of the rows are meaning-preserving rewrites (so a judge cannot score by spotting edits),
+this beats a single judging call by 8 to 10 points of macro recall; letting the back-translator see the
+requirement makes it worse. Read in part (first pages verbatim).
+*Relevance to this repo:* two points carry over. The back-translator must not see the target, which is our
+rule that the rebuilder sees only the statement and the explanation; and their meaning-preserving
+controls are the counterpart of a check we lack, that a paraphrased explanation (same content, no names)
+rebuilds as often as the original, which the masked rebuild approximates.
+
 ## Informalization of Mathlib
 
 **Gao, Wang, Jiang, Gao, Qin, Xu, Dong. *Herald: A Natural Language Annotated Lean 4 Dataset.* ICLR 2025. arXiv:2410.10878.**
@@ -356,6 +382,18 @@ of the *original* proof under an open rebuilder given statement + explanation, w
 help where binary rebuild success gives 0; (2) a leakage measure that needs no lemma list: how surprising
 the explanation is to a reader who has not seen the proof, which also catches paraphrased lemma names
 (ROADMAP items 19 and 21).
+
+**Turpin, Arditi, Li, Benton, Michael. *Teaching Models to Verbalize Reward Hacking in Chain-of-Thought Reasoning.* ICML 2025 Workshop on Reliable and Responsible Foundation Models; arXiv:2506.22777.**
+<https://arxiv.org/abs/2506.22777>
+Models trained with RL learn to exploit cues in the prompt that point at rewarded but wrong answers, and
+mostly do so without saying so. The authors fine-tune models before RL to state when a cue influenced
+them ("verbalization fine-tuning"), then run RL in environments where held-out cues are rewarded. After
+RL, 6% of the fine-tuned model's answers are undetected exploits, against 88% for plain RL; stating the
+cue's influence rises from 8% before fine-tuning to 94% after RL. Abstract page read.
+*Relevance to this repo:* the general warning behind ROADMAP item 19: a reward measured through a
+detector (here, our verbatim lemma-name match) is learned around, quietly, unless the reward itself
+removes the incentive. Hence tonight's `--success masked`: an explanation is credited for what rebuilds
+*after* names are removed, so naming lemmas in any spelling stops paying, rather than only being detected.
 
 ## Readable presentation of formal proofs
 
