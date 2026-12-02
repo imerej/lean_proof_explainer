@@ -152,7 +152,31 @@ python -m lpe contrast benchmarks/pilot.toml --theorem Commute.add_pow
                                                    # what routine tactics do on each part's goal
 python -m lpe select --out benchmarks/my_set.toml --n 50 --min-lines 12 --max-lines 40 \
     --under Mathlib/NumberTheory                   # sample a new benchmark
+python -m lpe select --out benchmarks/new.toml --added-after 2026-07-01 --max-imports 1100 \
+    --min-lines 6 --max-lines 30                   # only theorems added to Mathlib after a date
 ```
+
+### Held-out theorems
+
+A model may have seen a Mathlib proof during training, so a rebuild can be recollection rather than
+understanding. `benchmarks/heldout.toml` holds 12 tactic proofs (7–16 lines, mostly elementary number
+theory) of theorems that entered Mathlib after 2026-07-01, chosen from the candidates of
+`lpe select --added-after 2026-07-01`. That command reads the history of the Mathlib checkout and keeps
+a theorem only if its name occurs nowhere in Mathlib at the last commit before the date, no deprecated
+old name points to it (`alias old := new`, `@[deprecated new] theorem old`), and no line of its proof
+of 40 or more characters existed at that commit, so moves and renames are not mistaken for new
+theorems (`lpe/heldout.py`). Each entry records the first commit that declares it. Run it like the
+pilot:
+
+```bash
+cd lean && lake build $(python3 -m lpe.modules ../benchmarks/heldout.toml) && cd ..   # ~50 modules beyond the pilot's
+python -m lpe sanity benchmarks/heldout.toml
+python -m lpe run benchmarks/heldout.toml ... --out results/heldout.jsonl
+```
+
+The date only means something relative to the models: use theorems added after the training cut-off
+of both the explainer and the rebuilder, and comparing `none` on the pilot with `none` on the held-out
+set shows how much of the pilot's baseline is memorisation. No model has been run on either set yet.
 
 Training data. `export` turns result files into data for training an explainer:
 
@@ -184,7 +208,11 @@ and after every tactic, the same data the editor's infoview shows. They are cach
 `lpe goals` also checks the proof tree against them: every step of the tree should be a place where
 Lean starts a tactic (case alternatives and `calc` steps excepted). A step that is not is marked
 `! Lean starts no tactic here` (usually a continuation line taken for a sub-step), and
-`--check-tree` turns any such step into an error; on the pilot set none remain.
+`--check-tree` turns any such step into an error; on the pilot and held-out sets none remain. Lines that
+continue the line above are joined to it: open brackets or a trailing operator, a deeper line under a
+term tactic (`apply`, `exact`, `refine`, …, or anything with `using`), under a claim that has no `:=`
+yet (`have h : P` with `P` continued below), or a deeper line that starts with an infix operator (a
+long statement broken before `=` or `≤`).
 
 The verdicts for `contrastive` come from `lean/TryTactics.lean`, which elaborates the same truncated file
 and, at the goal where each explained part starts (the claim of a `have … := by`, the goal of a case, the
@@ -230,8 +258,9 @@ lpe/stats.py        intervals, paired tests and pass@k for `lpe report`
 lpe/dataset.py      rewards, best-of-n and preference pairs for `lpe export`
 lpe/llm.py          small Anthropic / OpenAI-compatible clients with an on-disk cache
 lpe/imports.py      import closures, to pick theorems that are cheap to check
+lpe/heldout.py      which theorems entered Mathlib after a date (git history of the checkout)
 lpe/cli.py          select · sanity · explain · goals · contrast · run · report · export
-benchmarks/         theorem lists (TOML)
+benchmarks/         theorem lists (TOML): pilot.toml, heldout.toml (added after 2026-07-01)
 scripts/            setup_lean.sh: toolchain + Mathlib build without the release/cache servers;
                     example.py: regenerate a worked example (examples/<name>/)
 examples/           add_factorial/: the worked example linked at the top of this README
@@ -253,7 +282,10 @@ tests/              unit tests and a core-Lean fixture (no Mathlib needed)
 - The `contrastive` alternatives are a fixed list of closers; they say whether a goal is routine, not
   why a particular lemma or case split was needed. Neither goal states nor contrasts have been tested with
   real models yet.
-- Only tactic proofs are supported; term-mode and pattern-matching proofs are skipped.
+- Only tactic proofs are supported; term-mode, pattern-matching and `where` structure-instance proofs
+  are skipped.
+- The held-out set's date (2026-07-01) is a guess at current training cut-offs; a model trained on
+  later data has to be compared on theorems added after its own cut-off (rerun `select --added-after`).
 
 ## Roadmap
 

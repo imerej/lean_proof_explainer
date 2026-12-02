@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import re
 import sys
 import threading
 import time
@@ -18,6 +17,7 @@ from . import dataset, results
 from .contrast import DEFAULT_ALTERNATIVES, ContrastRunner, probe_targets, render_verdicts, verdict_summary
 from .explain import decoy_explanation, explain, leakage, mask_identifiers, pick_donor
 from .extract import find_declaration, parse_proof_tree
+from .heldout import declared_names, qualified_name
 from .goals import GoalExtractor, render_goals, step_view, unconfirmed_steps
 from .lean_check import LeanChecker
 from .llm import LLM
@@ -48,11 +48,22 @@ def load_bench(path: Path, project: Path):
 
 
 def cmd_select(args) -> None:
-    """Sample tactic-proved theorems of a given proof length from Mathlib."""
+    """Sample tactic-proved theorems of a given proof length from Mathlib.
+
+    With `--added-after DATE`, only theorems that entered Mathlib after DATE (see
+    `lpe/heldout.py` for the checks) are eligible, and each entry records when it was added."""
     root = mathlib_root(args.project)
-    files = sorted((root / "Mathlib").rglob("*.lean"))
-    if args.under:
-        files = [f for f in files if str(f.relative_to(root)).startswith(args.under)]
+    cutoff = None
+    if args.added_after:
+        from .heldout import Cutoff
+
+        cutoff = Cutoff.at(root, args.added_after)
+        files = [root / f for f in cutoff.changed_files(args.under or "Mathlib")]
+        print(f"cutoff {cutoff.commit[:10]} ({cutoff.commit_date}); {len(files)} files changed since")
+    else:
+        files = sorted((root / "Mathlib").rglob("*.lean"))
+        if args.under:
+            files = [f for f in files if str(f.relative_to(root)).startswith(args.under)]
     if args.max_imports:
         from .imports import ImportGraph, module_of
 
@@ -62,22 +73,38 @@ def cmd_select(args) -> None:
     rng = random.Random(args.seed)
     rng.shuffle(files)
     picked = []
-    name_re = re.compile(r"^(?:theorem|lemma)\s+([^\s:({\[]+)", re.M)
     for f in files:
-        text = f.read_text(encoding="utf-8")
-        for name in name_re.findall(text):
+        rel = str(f.relative_to(root))
+        names = cutoff.new_names(rel) if cutoff else declared_names(f.read_text(encoding="utf-8"))
+        for name in names:
             try:
                 decl = find_declaration(f, name)
             except ValueError:
                 continue
-            if args.min_lines <= decl.line_count <= args.max_lines:
-                picked.append((str(f.relative_to(root)), name, decl.line_count))
-                break  # at most one per file, for variety
+            if not args.min_lines <= decl.line_count <= args.max_lines:
+                continue
+            extra = {}
+            if cutoff:
+                if cutoff.proof_seen(decl.proof):
+                    continue
+                commit, date = cutoff.added_in(rel, name)
+                extra = {"added": date, "added_in": commit}
+            picked.append((rel, qualified_name(decl.context, name), decl.line_count, extra))
+            break  # at most one per file, for variety
         if len(picked) >= args.n:
             break
-    lines = [f"# {len(picked)} theorems sampled by `lpe select` (seed {args.seed}, {args.min_lines}-{args.max_lines} proof lines)\n"]
-    for file, name, n in picked:
-        lines.append(f'[[theorem]]\nname = "{name}"\nfile = "{file}"\nproof_lines = {n}\n')
+    head = f"# {len(picked)} theorems sampled by `lpe select` (seed {args.seed}, {args.min_lines}-{args.max_lines} proof lines"
+    if cutoff:
+        commit, date = cutoff.head()
+        head += (
+            f",\n# added to Mathlib after {args.added_after}: absent at {cutoff.commit[:10]} ({cutoff.commit_date}),"
+            f" present at {commit} ({date})"
+        )
+    lines = [head + ")\n"]
+    for file, name, n, extra in picked:
+        entry = f'[[theorem]]\nname = "{name}"\nfile = "{file}"\nproof_lines = {n}\n'
+        entry += "".join(f'{k} = "{v}"\n' for k, v in extra.items())
+        lines.append(entry)
     Path(args.out).write_text("\n".join(lines), encoding="utf-8")
     print(f"wrote {len(picked)} theorems to {args.out}")
 
@@ -590,6 +617,11 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--seed", type=int, default=0)
     s.add_argument(
         "--max-imports", type=int, default=0, help="only files whose import closure has at most this many modules"
+    )
+    s.add_argument(
+        "--added-after",
+        metavar="DATE",
+        help="only theorems added to Mathlib after DATE (YYYY-MM-DD), e.g. a model's training cut-off",
     )
     s.set_defaults(fn=cmd_select)
 

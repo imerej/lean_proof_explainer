@@ -260,6 +260,43 @@ def test_term_argument_on_following_lines_is_not_a_substep():
     assert [c.text for c in root.children[4].children] == ["done"]  # a bullet's tactics stay steps
 
 
+def test_claims_calc_steps_and_using_terms_continue_on_deeper_lines():
+    proof = (
+        "have dj : Disjoint {i | p i}\n"
+        "    {i | q i} := by\n"
+        "  simp\n"
+        "have : a\n"
+        "    = b := by\n"
+        "  ring\n"
+        "simpa using foo\n"
+        "  (f := g) (bar baz)\n"
+        "induction n using Nat.strong_induction_on with\n"
+        "  | h n ih => simp\n"
+        "have h : p := by\n"
+        "  exact x\n"
+        "  <;> simp"
+    )
+    root = parse_proof_tree(proof)
+    assert [c.text for c in root.children] == [
+        "have dj : Disjoint {i | p i} {i | q i} := by",
+        "have : a = b := by",
+        "simpa using foo (f := g) (bar baz)",
+        "induction n using Nat.strong_induction_on with",
+        "have h : p := by",
+    ]
+    assert [c.text for c in root.children[0].children] == ["simp"]
+    assert [c.text for c in root.children[1].children] == ["ring"]
+    assert [c.text for c in root.children[3].children] == ["| h n ih => simp"]  # `with` opens alternatives
+    assert [c.text for c in root.children[4].children] == ["exact x", "<;> simp"]
+
+
+def test_where_proofs_are_rejected(tmp_path):
+    f = tmp_path / "W.lean"
+    f.write_text("theorem foo : p ↔ q where\n  mp h := by\n    exact h\n  mpr h := by\n    exact h\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="where"):
+        find_declaration(f, "foo")
+
+
 def test_unconfirmed_steps_flags_steps_lean_does_not_start():
     from lpe.goals import unconfirmed_steps
 
@@ -274,26 +311,28 @@ def test_unconfirmed_steps_flags_steps_lean_does_not_start():
 _MATHLIB = PROJECT / ".lake" / "packages" / "mathlib"
 
 
-def _pilot():
+def _bench(name: str = "pilot"):
     import tomllib
 
-    bench = Path(__file__).resolve().parent.parent / "benchmarks" / "pilot.toml"
+    bench = Path(__file__).resolve().parent.parent / "benchmarks" / f"{name}.toml"
     return tomllib.loads(bench.read_text(encoding="utf-8"))["theorem"]
 
 
-def _pilot_built() -> bool:
+def _built(name: str) -> bool:
     if shutil.which("lake") is None:
         return False
     lib = _MATHLIB / ".lake" / "build" / "lib" / "lean"
-    return all((lib / Path(t["file"]).with_suffix(".olean")).exists() for t in _pilot())
+    return all((lib / Path(t["file"]).with_suffix(".olean")).exists() for t in _bench(name))
 
 
-@pytest.mark.skipif(not _pilot_built(), reason="needs the pilot's Mathlib modules built")
-def test_pilot_trees_match_lean_tactic_starts(tmp_path):
+@pytest.mark.parametrize("bench", ["pilot", "heldout"])
+def test_benchmark_trees_match_lean_tactic_starts(bench, tmp_path):
+    if not _built(bench):
+        pytest.skip(f"needs the {bench} benchmark's Mathlib modules built")
     from lpe.goals import unconfirmed_steps
 
     extractor = GoalExtractor(PROJECT, cache_dir=tmp_path)
-    for t in _pilot():
+    for t in _bench(bench):
         d = find_declaration(_MATHLIB / t["file"], t["name"])
         states = extractor.states(d)
         assert not states.error, t["name"]

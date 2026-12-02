@@ -1,0 +1,92 @@
+# Held-out set: 12 tactic proofs (7–16 lines) of theorems that entered Mathlib after 2026-07-01,
+# so a model whose training data ends before July 2026 cannot have seen them (ROADMAP item 9).
+#
+# Candidates from `lpe select --added-after 2026-07-01` (whole library with --max-imports 1100, and
+# separately under Mathlib/Data/Nat, Mathlib/NumberTheory, Mathlib/Combinatorics/Enumerative) against the
+# Mathlib checkout of v4.36.0 (fc4f59e5, 2026-11-16); cutoff commit 8e2ecc9911 (2026-06-30).
+# Each name is absent from all of Mathlib at the cutoff, no deprecated old name points to it, and
+# no line of its proof of 40 or more characters occurs at the cutoff (see lpe/heldout.py).
+# Three first picks were dropped: a rename and a generalisation of an older lemma that is now
+# deprecated in its favour (both caught once the deprecation check was added), and a `where`
+# structure-instance proof that is not a single tactic block.
+# Chosen by hand from the candidates for elementary content and a small import closure beyond the
+# pilot's (about 50 extra modules in total). One file holds two theorems, so treat theorems from
+# one file as a cluster in statistics (ROADMAP item 17).
+# `added` / `added_in` = date and commit of the first Mathlib commit that declares the theorem.
+
+[[theorem]]
+name = "Nat.Prime.dvd_choose_iff"
+file = "Mathlib/Data/Nat/Choose/Consecutive.lean"
+note = "a prime p > n divides C(k, n) iff it divides one of k, k-1, ..., k-n+1"
+added = "2026-09-01"
+added_in = "86d6ca5014"
+
+[[theorem]]
+name = "Nat.factorization_add_factorization_choose_le_log"
+file = "Mathlib/Data/Nat/Choose/Factorization.lean"
+added = "2026-10-23"
+added_in = "e24da5a7cf"
+
+[[theorem]]
+name = "Nat.maxPrimeFac_mul"
+file = "Mathlib/Data/Nat/MaxPrimeFac.lean"
+note = "the largest prime factor of m*n is the larger of those of m and n"
+added = "2026-09-01"
+added_in = "545635440c"
+
+[[theorem]]
+name = "Nat.isSquare_iff_even_factorization"
+file = "Mathlib/Data/Nat/Factorization/Defs.lean"
+added = "2026-08-17"
+added_in = "7ab00b28d8"
+
+[[theorem]]
+name = "Order.IsNormal.of_dirSupClosed_range"
+file = "Mathlib/Order/IsNormal.lean"
+note = "a strictly monotone map with directed-sup-closed range is a normal function"
+added = "2026-10-17"
+added_in = "abb44da2e0"
+
+[[theorem]]
+name = "Nat.squarefree_and_primeFactors_card_eq_two_iff"
+file = "Mathlib/Data/Nat/Squarefree.lean"
+note = "squarefree with exactly two prime factors iff a product of two distinct primes"
+added = "2026-09-07"
+added_in = "bc176b9871"
+
+[[theorem]]
+name = "Int.isSquare_iff_nonneg_even_factorization"
+file = "Mathlib/Data/Nat/Factorization/Defs.lean"
+added = "2026-08-17"
+added_in = "7ab00b28d8"
+
+[[theorem]]
+name = "Nat.pow_eq_sum_stirlingSecond_mul_descFactorial"
+file = "Mathlib/Combinatorics/Enumerative/Stirling.lean"
+note = "n^k as a sum of Stirling numbers of the second kind times falling factorials"
+added = "2026-08-13"
+added_in = "d16a3fccfa"
+
+[[theorem]]
+name = "Int.isFundamentalDiscr_iff_squarefree"
+file = "Mathlib/NumberTheory/FundamentalDiscriminant.lean"
+added = "2026-08-25"
+added_in = "6a4ae1bc98"
+
+[[theorem]]
+name = "Finset.exists_mem_exists_mem_inf'_card_lt"
+file = "Mathlib/Combinatorics/Pigeonhole.lean"
+added = "2026-07-01"
+added_in = "c8aed1aceb"
+
+[[theorem]]
+name = "List.find?_eq_find?_of_perm"
+file = "Mathlib/Data/List/Find.lean"
+added = "2026-07-13"
+added_in = "b883e5758c"
+
+[[theorem]]
+name = "Set.le_encard_iff_exists_fin_injective"
+file = "Mathlib/Data/Set/Card.lean"
+added = "2026-09-30"
+added_in = "b2facf17da"

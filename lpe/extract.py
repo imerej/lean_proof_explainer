@@ -188,6 +188,8 @@ def find_declaration(path: Path, name: str) -> Declaration:
         raise ValueError(f"{name}: not a tactic proof (no `:= by` found)")
     if any(_strip_comments(prev).lstrip().startswith("|") for prev in decl_lines[1 : j + 1]):
         raise ValueError(f"{name}: proved by pattern matching, not a single tactic block")
+    if any(re.search(r"\bwhere\s*$", _strip_comments(p)) for p in decl_lines[: j + 1]):
+        raise ValueError(f"{name}: proved by a `where` structure instance, not a single tactic block")
     if j and re.search(r":=\s*$|:=\s*\S", "\n".join(_strip_comments(p) for p in decl_lines[:j])):
         raise ValueError(f"{name}: the first `:= by` is nested inside a term proof")
 
@@ -228,7 +230,10 @@ def parse_proof_tree(proof: str) -> ProofNode:
         # A line that continues an unfinished term (open brackets, trailing operator) joins it,
         # as does a deeper line under a tactic whose term argument spans several lines
         # (`apply` / `refine` on a line of their own, then the term indented below).
-        if last is not None and (_unfinished(last.text) or (width > last.column and _term_continues(last.text))):
+        if last is not None and (
+            _unfinished(last.text)
+            or (width > last.column and (_term_continues(last.text) or _starts_with_operator(text)))
+        ):
             last.text += " " + text
             continue
         # `| case =>` alternatives belong to the `induction/cases/match ... with` line above them,
@@ -264,10 +269,28 @@ def _unfinished(text: str) -> bool:
 _TERM_TACTICS = ("apply", "refine", "refine'", "exact", "exacts", "use", "exists", "convert", "show")
 
 
+# Tactics that state a claim; while the claim has no `:=`/`by`/`from` yet, deeper lines continue it
+# (`have h : Disjoint s` on one line, `t := by` on the next).
+_CLAIM_TACTICS = ("have", "haveI", "let", "letI", "suffices", "obtain", "rcases", "show")
+
+
 def _term_continues(text: str) -> bool:
     code = _strip_comments(text).rstrip()
     first = code.split(maxsplit=1)[0] if code else ""
-    return first in _TERM_TACTICS and not code.endswith(("by", "=>", "from"))
+    if code.endswith(("by", "=>", "from", "with")):
+        return False
+    if first in _TERM_TACTICS or re.search(r"\busing\b", code):  # `simpa [...] using f` + arguments below
+        return True
+    return first in _CLAIM_TACTICS and ":=" not in code
+
+
+# A deeper line that starts with an infix operator continues the line above (a long calc step or
+# statement broken before `=`, `≤`, ...), never a new tactic.
+_LEADING_OPERATORS = ("=", "≠", "≤", "<", "≥", ">", "+", "*", "/", "∣", "↔", "→", "∧", "∨", "∘", "•", "▸", "|>.", "<|")
+
+
+def _starts_with_operator(text: str) -> bool:
+    return text.startswith(_LEADING_OPERATORS) and not text.startswith(("<;>", "=>"))
 
 
 IDENT_RE = re.compile(r"(?<![\w.'])([A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)+|[a-z][a-z0-9']*(?:_[a-z0-9']+)+)(?![\w'])")
