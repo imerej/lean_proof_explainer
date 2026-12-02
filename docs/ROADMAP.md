@@ -51,8 +51,16 @@ item numbers are kept, so the log can refer to them.
    under the theorem's hypotheses (cf. Lean-probing in Mohammad & Sheikh 2026). A finer and
    leakage-independent signal than whole-proof rebuild.
 
-9. **Held-out theorems.** Theorems added to Mathlib after the models' training cut-off, found by
-   `git log` dates in the Mathlib checkout, to separate explanation from memorisation.
+9. **Held-out theorems: measure memorisation.** `benchmarks/heldout.toml` (12 theorems added after
+   2026-07-01) and `lpe select --added-after` exist (see Done). Still to do: (a) run `none` and the best
+   strategy on both sets with the same models; the drop of `none` from pilot to held-out estimates how
+   much of the pilot baseline is recollection (miniCTX, Hu et al. 2024, use the same time split for
+   provers); (b) grow the held-out set to the size item 17 asks for, keeping one theorem per file where
+   possible; (c) after each toolchain bump, a new batch with a later date (LemmaBench, Peyronnet et al.
+   2026), with the batch date recorded in result rows; (d) a blueprint project started after the cut-off
+   would give held-out theorems with a human explanation to compare ours against (RLMEval, Poiroux et
+   al. 2025). *Measure:* success(`none`, pilot) − success(`none`, held-out), and whether the gain of an
+   explanation strategy over `none` is larger on the held-out set.
 
 10. **Distillation loop.** `lpe export` (see Done) writes rewarded explanations, best-of-n SFT examples
     with the one-pass `flat` prompt as input, and preference pairs; `run --explanations N` (see Done) gives
@@ -184,3 +192,9 @@ item numbers are kept, so the log can refer to them.
 - 2026-12-02 — `run --explanations N` / `--explainer-temperature` (item 10(a)): several explanation
   samples per theorem and strategy, each rebuilt and exported as its own candidate; `lpe report` keeps its
   comparisons on the first sample and adds a best-of-n table.
+- 2026-12-03 — Held-out set (item 9, first part): `lpe select --added-after DATE` (`lpe/heldout.py`) keeps
+  only theorems whose name is absent from Mathlib at the last commit before DATE, with no deprecated old
+  name pointing to them and no distinctive proof line already present, and records the commit that
+  added each; `benchmarks/heldout.toml` has 12 such theorems (all pass `sanity` and `--check-tree`).
+  Parser: claims continued on a deeper line, lines starting with an infix operator and arguments after
+  `using` are joined; `where` proofs are rejected.

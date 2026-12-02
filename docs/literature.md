@@ -287,6 +287,47 @@ our rebuilder, and it interacts with the explanation: a repair prompt shows the 
 a failed proof. It also supports the statistical choices made in `lpe report` (paired by theorem, exact
 tests, Holm). See ROADMAP item 16.
 
+## Held-out and time-split benchmarks
+
+**Hu, Zhu, Welleck. *miniCTX: Neural Theorem Proving with (Long-)Contexts.* arXiv:2408.03350, 2024.**
+<https://arxiv.org/abs/2408.03350>
+A Lean benchmark of 762 theorems from real projects (recent Mathlib commits, PFR, the prime number
+theorem project, SciLean and others) in which the prover sees the surrounding file, not just the
+statement. Contamination is handled by time: the Mathlib and SciLean splits keep only theorems first
+added after a cut-off (March 2024, for models trained before April 2024), found by sorting declarations
+by the timestamp at which they first appeared, and the benchmark is meant to be refreshed with newer
+theorems as models move on. Its toolkit extracts theorems with their in-file context and checks proofs
+through a Lean REPL inside the project. Giving the model the preceding file content roughly doubled
+the full-proof success of a general-purpose model on the post-cut-off Mathlib split (14% → 26%).
+*Relevance to this repo:* the direct template for ROADMAP item 9. `lpe select --added-after` follows the
+same time split, with stricter checks that a "new" name is not a move or a rename (miniCTX dates
+declarations by first appearance, which a rename defeats). Their context result also bears on our
+rebuilder prompt, which shows the statement with its open namespaces and variables but none of the
+lemmas proved earlier in the file; a variant with the preceding declarations would test how much of a
+rebuild comes from local context rather than from the explanation.
+
+**Poiroux, Bosselut, Kunčak. *RLMEval: Evaluating Research-Level Neural Theorem Proving.* arXiv:2510.25427, 2025.**
+<https://arxiv.org/abs/2510.25427>
+613 main theorems from six Lean blueprint projects (Carleson, FLT, PFR, PNT and others), with
+auxiliary lemmas left out, used both for proof search and for formalizing a proof from its blueprint
+text. There is no date split: the authors argue that the projects postdate some models' training data
+and plan yearly versions with newer projects. Provers that exceed 75% on miniF2F reach about 10% here
+(pass@128), which they attribute to the gap between competition problems and library-building proofs.
+*Relevance to this repo:* the "proof autoformalization from blueprint text" task is our rebuild task
+with human-written explanations; a blueprint project started after the cut-off would give held-out
+theorems *with* a human explanation to compare ours against (ROADMAP item 9, second part).
+
+**Peyronnet, Gloeckle, Hayat. *LemmaBench: A Live, Research-Level Benchmark to Evaluate LLM Capabilities in Mathematics.* arXiv:2602.24173, 2026.**
+<https://arxiv.org/abs/2602.24173>
+A "live" natural-language benchmark refreshed in batches with lemmas from recent arXiv papers, made
+self-contained by adding the definitions they need and checked by expert readers. Older batches can be
+released for training because each new batch is evaluated only on models older than it. Scores on
+successive batches rise with model generation, which shows why a held-out set must be dated against
+each model rather than fixed once.
+*Relevance to this repo:* the batch idea fits Mathlib well: re-running `lpe select --added-after` with
+a later date after each toolchain bump gives a fresh held-out batch, and every result row should say
+which batch and which model cut-off it was measured against.
+
 ## Checking infrastructure
 
 **Dos Santos, de Saxcé, Wang, Wang, Bakšys, Ünsal, Liu, Liu, Li. *Kimina Lean Server: A High-Performance Lean Server for Large-Scale Verification.* arXiv:2504.21230, 2025 (v3 December 2025; MATH-AI workshop).**

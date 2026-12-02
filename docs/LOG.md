@@ -546,3 +546,65 @@ explanation each (item 10(a)).
   and `TryTactics`-style refutation, both of which exist.
 - Still open from yesterday: rebuild the tree from Lean's tactic spans for bullets whose tactic continues
   on the next line.
+
+## 2026-12-03 (Thu) — held-out theorems added to Mathlib after 2026-07-01
+
+Thursday focus is evaluation rigour. Every pilot theorem has been in Mathlib for a long time, so a
+rebuild, even from no explanation, may be the model remembering the proof. ROADMAP item 9 asked for
+theorems added after the models' training cut-off; miniCTX (Hu et al. 2024) uses the same time split for
+provers. This adds the tool to find them and a first held-out set.
+
+**Changed**
+
+- `lpe/heldout.py`, `lpe select --added-after DATE`: candidates are the files changed since the last
+  Mathlib commit before DATE (`git diff` on the Lake checkout, which has full history). A theorem is kept
+  only if its name is declared there now but not before, its name occurs nowhere in Mathlib at the
+  cutoff (catches moves between files), no deprecated old name points to it (`alias old := new` and
+  `@[deprecated new] theorem old`, the traces of a rename), and no line of its proof of 40+ characters
+  existed at the cutoff (a rename that left no trace). Sources at the cutoff are read once with
+  `git archive` and searched in memory; the commit that first declares each theorem is found by binary
+  search over the first-parent history, because a path-limited `git log` took minutes per file on the
+  fresh checkout. Entries carry `added` and `added_in`; names are now written fully qualified (from the
+  open namespaces) in both modes of `select`.
+- `benchmarks/heldout.toml`: 12 tactic proofs (7–16 lines) added between 2026-07-01 and 2026-10-23,
+  mostly elementary number theory (prime divisors of binomials, largest prime factor, squares via
+  factorisation, Stirling numbers, fundamental discriminants), chosen by hand from the candidates for
+  content and for an import closure close to the pilot's (about 50 extra modules). Checking the commits
+  by hand showed that the first version of the filter let a rename through (`four_pow_le_..._centralBinom`,
+  deprecated by attribute rather than alias); the deprecation check now covers both forms, which also
+  drops a genuine generalisation (`prodPrimeFactors_one_sub`, its older special case deprecated in its
+  favour). Conservative by design: a false "new" would undo the point of the set.
+- Parser (`lpe/extract.py`), found by `--check-tree` on the new set, which had 4 mismatches where the
+  pilot had none: a `have` claim broken over two lines, a statement broken before `=`, and arguments
+  continued below `simpa … using f` are now joined into one step; a `where` structure-instance proof is
+  rejected by `find_declaration` instead of being read as a tactic block. The pilot's trees are unchanged
+  (compared before and after).
+- `docs/literature.md`: new section on held-out and time-split benchmarks (miniCTX; RLMEval, Poiroux et
+  al. 2025; LemmaBench, Peyronnet et al. 2026). ROADMAP item 9 now lists what is left: the memorisation
+  comparison, growth, dated batches per toolchain bump, blueprint projects as held-out theorems with
+  human explanations.
+
+**Verified**
+
+- New tests (`tests/test_heldout.py`) on a small git repository with a history: cutoff commit, a new
+  theorem kept, an unchanged one, a theorem moved from another file, a rename with an alias, a rename by
+  deprecation attribute with a changed proof, and a renamed copy of an old proof are all classified
+  correctly, the added date is the first declaring commit, and `select --added-after` writes the one
+  genuine theorem with its qualified name. Parser tests for the three continuation forms and `where`;
+  the Lean tree test now runs on both benchmarks.
+- `python3 -m pytest -q`: 88 passed with Lean built. `python3 -m lpe sanity` on `pilot.toml` and
+  `heldout.toml` (`--jobs 2`): all 12 + 12 ok. `lpe goals --check-tree` passes on both.
+- Mock end-to-end run on the held-out set (`none,decoy,flat,recursive,grounded`, `--mask both`, mock
+  explainer and a mock rebuilder that returns the original proof) through `run` and `report`. Plumbing
+  only: no model API key was available, so there are no real results on either set, and stage 5 of the
+  worked example is still pending.
+
+**Next**
+
+- With a key: item 1 on the pilot and the same run on `heldout.toml` (item 9(a)); the worked example's
+  stage 5.
+- Item 9(b): the held-out set is small (12) and two theorems share a file; widen the search beyond
+  number theory with `--max-imports` relative to an already-built closure (a flag that counts only
+  modules not yet built would make this cheaper than the manual comparison done tonight).
+- Still open: item 3 (corrupted-step control with FaithformBench's refutation check) and rebuilding the
+  tree from Lean's tactic spans for bullets whose tactic continues on the next line.
