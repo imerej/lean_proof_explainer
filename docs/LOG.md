@@ -608,3 +608,75 @@ provers. This adds the tool to find them and a first held-out set.
   modules not yet built would make this cheaper than the manual comparison done tonight).
 - Still open: item 3 (corrupted-step control with FaithformBench's refutation check) and rebuilding the
   tree from Lean's tactic spans for bullets whose tactic continues on the next line.
+
+## 2026-12-04 (Fri) — proof trees checked on whole Mathlib files
+
+Friday focus is robustness. `lpe goals --check-tree` only ever tested the parser on the 24 benchmark
+theorems, and the open item from Tuesday (bullets whose tactic continues on the next line) had never been
+seen in them. LeanTree (Kripner et al. 2025, added to literature.md tonight) reports that a careful
+conversion of Mathlib proofs into goal trees failed on 23% of them, so the parser was likely to be wrong
+on layouts the benchmarks simply do not contain. Tonight measures that on every tactic proof of a few
+hundred files and fixes what turned up.
+
+**Changed**
+
+- `lean/GoalStates.lean`: optional fourth argument `positions`, which records tactic positions without
+  pretty-printing goals (a whole file in seconds). The default output is unchanged.
+- `lpe/treecheck.py`, `lpe treecheck FILES|DIRS|MODULES|BENCH.toml [--jobs N] [--strict]`: one Lean run
+  per file, then for every tactic proof with more than one step, the indentation tree against Lean's
+  tactic starts, in both directions: steps of the tree where Lean starts no tactic (as `--check-tree`),
+  and lines where Lean starts a tactic at the line's first character but the tree has no step (a real
+  step swallowed as a continuation; new in `goals.joined_tactic_lines`). Tactics after `t <;>` and tactic
+  blocks inside an open bracket belong to their step on purpose and are not reported. Lean's output is
+  cached by file content and script in `.cache/treecheck/`.
+- Run on the 23 benchmark files and 391 more files from the pilot's built import closure (414 files,
+  2458 tactic proofs), the parser as of yesterday had fake steps in 50 proofs and swallowed steps in 27.
+  Fixes in `lpe/extract.py`, each from a case in that run:
+  - a bullet or case alternative whose tactic takes a term (`· exact foo` with its argument below, or
+    `· convert!` alone with the term on the next line) now continues like the bare tactic does; lines at
+    the bullet's tactic column remain its steps (Tuesday's open item);
+  - a claim with its proof term given (`obtain ⟨x, rfl⟩ : p := foo` or `have := foo` with arguments
+    below), a `calc` step's term, and `suffices h : p from` with its term below are continued; a `=>`
+    ending a `fun` in such a term no longer opens a block;
+  - a line left of the steps under a term-mode `have`/`let … := by` block but right of its step is the
+    outer term resuming, not a step;
+  - lines starting with `using`, `at`, `with` or `generalizing` continue the line above;
+    `simp … at *` no longer counts as ending in a multiplication (which had swallowed the next step);
+  - a bullet after `t <;>`, deeper or at the same column, is a sub-step of that line with its own block,
+    instead of being glued, with all its steps, onto it;
+  - comment lines inside `/- … -/` blocks in a proof are skipped; `blank_comments` (nested block
+    comments, line comments, strings) is used by `find_declaration`, `heldout.declared_names` and
+    `treecheck`, so theorems in commented-out code (Mathlib keeps unported Lean 3 code that way in
+    `Data/Nat/Squarefree.lean`) are no longer found.
+  After the fixes all 2458 proofs agree with Lean in both directions. The trees of all 24 benchmark
+  theorems are byte-for-byte unchanged (compared before and after), so no prompt or earlier result is
+  affected.
+- Two files could not be elaborated by the stand-alone runner (`Order/BooleanAlgebra/Basic.lean`,
+  `Algebra/Group/End.lean`): a `private` lemma of the same file is reported unknown where a public term
+  uses it. Setting the main module name did not help; reported as "Lean failed" and left as ROADMAP item
+  24(b).
+- `docs/literature.md`: LeanTree (Kripner, Šustr, Straka 2025) and The Network Structure of Mathlib
+  (Li, Peng, Severini, Shafto 2026). ROADMAP item 24 collects what is left. README documents
+  `treecheck` and the continuation rules.
+
+**Verified**
+
+- New tests: `tests/test_treecheck.py` (declaration selection and skip reasons, splitting one file's
+  records by declaration, reporting both kinds of disagreement, target resolution, the core-Lean fixture
+  end to end through `TreeChecker` and the `treecheck` command, `joined_tactic_lines`, bullets after
+  `<;>`); in `tests/test_goals.py`, bullet/alternative continuations and the Mathlib layouts above, and
+  declarations inside comments.
+- `python3 -m pytest -q`: 99 passed with Lean built (88 before). `python3 -m lpe sanity` on `pilot.toml`
+  and `heldout.toml` (`--jobs 2`): all 12 + 12 ok, after building both closures from a fresh checkout with
+  `scripts/setup_lean.sh`; `lpe goals --check-tree` passes on both. `lpe treecheck` on the 414 files:
+  0 disagreements, 2 files not elaborated.
+- Mock end-to-end run on two pilot theorems (`none,flat,recursive,grounded`, mock explainer, mock
+  rebuilder returning the original proof) through `run` and `report`. Plumbing only: no model API key
+  was available, so there are still no real results and stage 5 of the worked example is still pending.
+
+**Next**
+
+- With a key: item 1 on the pilot and the held-out set; the worked example's stage 5.
+- Item 24(a): `treecheck` on all ~1100 built Mathlib modules (about 25 minutes on 2 cores) and on any
+  new benchmark before it is used; 24(b), the two files the runner cannot elaborate.
+- Still open: item 3 (corrupted-step control with the refutation check).

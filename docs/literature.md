@@ -369,6 +369,38 @@ snapshot idea inside one Lean run (alternatives are tried on saved proof states)
 should be built the same way, with all candidates for a node checked in one elaboration of the prefix,
 rather than one file per candidate.
 
+**Kripner, Šustr, Straka. *LeanTree: Accelerating White-Box Proof Search with Factorized States in Lean 4.* arXiv:2507.14722, 2025 (AI for Math workshop, ICML 2025).**
+<https://arxiv.org/abs/2507.14722>
+A tool on top of the Lean REPL that splits a proof state into independent goals (goals sharing a
+metavariable stay together) and returns the sub-states after each tactic, for tree search. Its
+data-extraction part turns existing Mathlib proofs into trees of tactics on goals: tactics are first
+matched to goals, then nested `by` blocks are unpacked, `cases`/`induction` branches split and merged
+`rw`s separated, and every resulting tree is replayed in the REPL to confirm it. On Mathlib (v4.19.0) the
+conversion failed for 23% of tactic proofs, and `calc` and `convert` caused 29% of those failures;
+combinators such as `<;>`, `all_goals`, `any_goals` and `try` are named as the constructs that do not fit a
+tree of single-goal steps. White-box rollouts with a 7B model solved about twice as many miniF2F problems
+as whole-proof generation at the same budget.
+*Relevance to this repo:* the closest prior work to our proof tree, and it confirms that the layout of a
+proof is not its goal structure: a fifth of Mathlib's proofs resisted their more careful conversion. It
+motivated `lpe treecheck`, which measures our indentation tree on every tactic proof of a file rather than
+only on benchmark theorems, and its replay step is the model for repairing the tree: a tree is accepted
+only when Lean agrees with every step. Their list of hard constructs (`calc`, `convert`, `<;>`,
+`all_goals`) is the list to test the parser on next.
+
+**Li, Peng, Severini, Shafto. *The Network Structure of Mathlib.* arXiv:2604.24797, 2026.**
+<https://arxiv.org/abs/2604.24797> (main text read; the appendices were not)
+A network analysis of Mathlib at a February 2026 commit: the module import graph, a declaration
+dependency graph of about 308k declarations and 8.4M edges (premises of proof terms, extracted with
+jixia, lean4export and lean-training-data) and a namespace graph. About three quarters of declaration
+edges are inserted by the elaborator (instances, coercions) and never written in the source, and far
+more edges come only from proofs than only from statements. Over about 80k tactic proofs, `rw`, `simp`
+and `exact` are the most used tactics (17%, 11% and 10% of 325k invocations).
+*Relevance to this repo:* the leakage measure counts lemma names written in the proof; the finding that
+most dependencies are never written means a proof can rest on facts no leak count sees (instances,
+coercions), which an explanation must still convey. The tactic profile also tells where parser coverage
+matters most: `rw` and `simp` lines are short leaves, while the long multi-line terms the tree check
+keeps finding come from `exact`/`refine`/`apply`.
+
 ## Rewards for training explainers and formalizers
 
 **Luo, Mao, Qin, Liu, Li, Zhang, Gao, Chen, Wang. *From Solver Trajectories to Teaching Trajectories: Cognition-Aligned Reasoning Distillation* (CARD). arXiv:2610.36445, 2026.**

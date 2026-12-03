@@ -158,6 +158,18 @@ item numbers are kept, so the log can refer to them.
     two-line informal proof, instead of free prose. Same tree and prompts otherwise. *Measure:* rebuild
     gain of the structured format over prose at equal leakage and length.
 
+24. **Parser coverage beyond the benchmark files.** `lpe treecheck` (see Done) found 50 proofs with
+    fake steps and 27 with swallowed steps among 2458 tactic proofs of 414 files, all now fixed. Still to
+    do: (a) run it on every file of the built closure after each Mathlib bump and before adding theorems
+    to a benchmark (`--strict`), so a new layout is caught before it reaches a prompt; (b) find out why
+    the stand-alone runner cannot elaborate `Mathlib/Order/BooleanAlgebra/Basic.lean` and
+    `Mathlib/Algebra/Group/End.lean` (a `private` lemma of the same file reported as unknown in a public
+    term), which would also break `goals`/`contrast` on theorems of such files; (c) LeanTree (Kripner et
+    al. 2025) lists `calc`, `convert`, `<;>` and `all_goals` as the constructs that do not fit a tree of
+    single-goal steps: count how often each appears in benchmark proofs and decide whether a `t <;> s`
+    step should be explained as one step or as `s` applied per goal. *Measure:* disagreements per 1000
+    proofs on the whole closure (currently 0 on the 414 files checked).
+
 ## Done
 
 - 2026-11-23 — `scripts/setup_lean.sh`: toolchain from GitHub releases + build of the benchmark's
@@ -198,3 +210,10 @@ item numbers are kept, so the log can refer to them.
   added each; `benchmarks/heldout.toml` has 12 such theorems (all pass `sanity` and `--check-tree`).
   Parser: claims continued on a deeper line, lines starting with an infix operator and arguments after
   `using` are joined; `where` proofs are rejected.
+- 2026-12-04 — `lpe treecheck` (`lpe/treecheck.py`; `GoalStates.lean` gains a `positions` mode): the tree
+  of every tactic proof in whole files compared with Lean's tactic starts, in both directions (fake
+  steps, and real steps joined onto the line above). Parser fixes for the layouts it found: a bullet's or
+  alternative's term tactic continued below, a claim's proof term or a `calc` step's term continued,
+  `from` followed by its term, a term resuming after a nested `by`, continuation lines starting with
+  `using`/`at`/`with`, `simp … at *`, a bullet after `t <;>`, comment blocks inside proofs, and
+  declarations inside block comments (no longer found by `find_declaration`, `select` or `treecheck`).
