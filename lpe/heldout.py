@@ -48,8 +48,11 @@ _TOKEN = re.compile(r"[A-Za-z_\u0080-\uffff][\w'!?\u0080-\uffff]*")
 
 
 def declared_names(text: str) -> list[str]:
-    """Names of `theorem`/`lemma` declarations at the start of a line, in file order."""
-    return list(dict.fromkeys(NAME_RE.findall(text)))
+    """Names of `theorem`/`lemma` declarations at the start of a line, in file order (not those
+    inside comments)."""
+    from .extract import blank_comments
+
+    return list(dict.fromkeys(NAME_RE.findall(blank_comments(text))))
 
 
 def qualified_name(context: str, written: str) -> str:

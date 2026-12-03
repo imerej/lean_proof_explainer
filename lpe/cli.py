@@ -236,6 +236,50 @@ def cmd_goals(args) -> None:
         raise SystemExit(f"{bad} theorem(s) whose proof tree does not match Lean's tactic structure")
 
 
+# ------------------------------------------------------------------ treecheck
+
+
+def treecheck_files(targets: list[str], root: Path) -> list[Path]:
+    """Lean files named by `targets`: Mathlib-relative paths, directories, module names
+    (`Mathlib.Data.Nat.Choose.Sum`) or benchmark files (`*.toml`, meaning the files of their theorems)."""
+    out: list[Path] = []
+    for t in targets:
+        p = Path(t)
+        if t.endswith(".toml") and p.exists():
+            out += [root / e["file"] for e in tomllib.loads(p.read_text(encoding="utf-8"))["theorem"]]
+        elif (root / t).is_dir():
+            out += sorted((root / t).rglob("*.lean"))
+        elif (root / t).is_file():
+            out.append(root / t)
+        elif (root / (t.replace(".", "/") + ".lean")).is_file():
+            out.append(root / (t.replace(".", "/") + ".lean"))
+        else:
+            raise SystemExit(f"treecheck: {t}: not a file, directory, module or benchmark under {root}")
+    return list(dict.fromkeys(out))
+
+
+def cmd_treecheck(args) -> None:
+    """Compare the proof tree of every tactic proof in whole files with Lean's tactic starts."""
+    from .treecheck import TreeChecker, render
+
+    root = mathlib_root(args.project)
+    files = treecheck_files(args.targets, root)
+    checker = TreeChecker(args.project, timeout=args.timeout, cache_dir=Path(args.cache).parent / "treecheck")
+    checks = _for_each(files, lambda f: checker.check_file(f, str(f.relative_to(root))), args.jobs)
+    proofs = mismatched = failed = 0
+    for check in checks:
+        print(render(check, show=args.show))
+        proofs += len(check.proofs)
+        mismatched += len(check.mismatched)
+        failed += bool(check.error)
+    print(
+        f"\n{len(files)} files, {proofs} proofs checked, {mismatched} whose tree disagrees with Lean"
+        + (f", {failed} files Lean could not elaborate" if failed else "")
+    )
+    if args.strict and (mismatched or failed):
+        raise SystemExit(1)
+
+
 # ------------------------------------------------------------------ run
 
 
@@ -664,6 +708,19 @@ def main(argv: list[str] | None = None) -> None:
         help="exit with an error if a step of the indentation tree is not a tactic start in Lean",
     )
     s.set_defaults(fn=cmd_goals)
+
+    s = sub.add_parser(
+        "treecheck", help="check the proof trees of every tactic proof in whole files against Lean's tactic starts"
+    )
+    s.add_argument(
+        "targets", nargs="+", help="Mathlib-relative files or directories, module names, or benchmark .toml files"
+    )
+    s.add_argument("--show", type=int, default=3, help="mismatched steps printed per proof")
+    s.add_argument("--timeout", type=int, default=3600, help="per file")
+    s.add_argument("--jobs", type=int, default=1, help="files elaborated in parallel")
+    s.add_argument("--cache", default=".cache/llm", help="Lean's output is cached next to it, in <parent>/treecheck")
+    s.add_argument("--strict", action="store_true", help="exit with an error if any proof mismatches")
+    s.set_defaults(fn=cmd_treecheck)
 
     s = sub.add_parser("run", help="explain, reconstruct, and check")
     s.add_argument("bench")

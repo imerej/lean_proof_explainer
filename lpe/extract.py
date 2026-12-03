@@ -106,8 +106,51 @@ def dedent(lines: list[str]) -> list[str]:
     return [line[cut:] if line.strip() else "" for line in lines]
 
 
+def blank_comments(text: str) -> str:
+    """`text` with every comment replaced by spaces (newlines kept, so line numbers still match).
+
+    Block comments nest in Lean (`/- … /- … -/ … -/`) and include docstrings; `--` comments run to
+    the end of the line. String literals are skipped so that a `--` inside one is not a comment.
+    Mathlib keeps some unported Lean 3 code inside block comments, and declarations in it must
+    not be found.
+    """
+    out = list(text)
+    i, n, depth = 0, len(text), 0
+    while i < n:
+        two = text[i : i + 2]
+        if depth:
+            if two == "/-":
+                depth += 1
+            elif two == "-/":
+                depth -= 1
+            else:
+                if text[i] != "\n":
+                    out[i] = " "
+                i += 1
+                continue
+            out[i] = out[i + 1] = " "
+            i += 2
+        elif two == "/-":
+            depth = 1
+            out[i] = out[i + 1] = " "
+            i += 2
+        elif two == "--":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out[i:j] = " " * (j - i)
+            i = j
+        elif text[i] == '"':
+            j = i + 1
+            while j < n and text[j] != '"' and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            i = j + 1
+        else:
+            i += 1
+    return "".join(out)
+
+
 def _strip_block_comments(text: str) -> str:
-    return re.sub(r"/-.*?-/", "", text, flags=re.S)
+    return blank_comments(text)
 
 
 def _drop_closed_scopes(lines: list[str]) -> str:
@@ -137,6 +180,7 @@ def find_declaration(path: Path, name: str) -> Declaration:
     """
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
+    code_lines = blank_comments(text).splitlines()  # a `theorem` inside a comment is not one
     # Try the longest dotted suffix first: `Commute.add_pow` may be written as such in the file,
     # while `Nat.choose_mul` is usually written `choose_mul` inside `namespace Nat`.
     parts = name.split(".")
@@ -144,7 +188,7 @@ def find_declaration(path: Path, name: str) -> Declaration:
     for k in range(len(parts)):
         written = ".".join(parts[k:])
         pattern = re.compile(_DECL_RE.format(kw="|".join(DECL_KEYWORDS), name=re.escape(written)))
-        start = next((i for i, line in enumerate(lines) if pattern.match(line)), None)
+        start = next((i for i, line in enumerate(code_lines) if pattern.match(line)), None)
         if start is not None:
             break
     if start is None:
@@ -222,17 +266,35 @@ def parse_proof_tree(proof: str) -> ProofNode:
     root = ProofNode(text="<proof>")
     stack: list[tuple[int, ProofNode]] = [(-1, root)]
     last: ProofNode | None = None
+    code_lines = blank_comments(proof).splitlines()
     for lineno, raw in enumerate(proof.splitlines()):
-        if not raw.strip() or raw.strip().startswith("--"):
+        if not code_lines[lineno].strip():  # blank, or only comment (also inside `/- … -/`)
             continue
         width = len(raw) - len(raw.lstrip())
         text = raw.strip()
-        # A line that continues an unfinished term (open brackets, trailing operator) joins it,
-        # as does a deeper line under a tactic whose term argument spans several lines
-        # (`apply` / `refine` on a line of their own, then the term indented below).
+        # `t <;>` followed by a bullet: the bullet is the tactic applied to every goal `t` leaves, and
+        # its block holds real steps, so it becomes a sub-step instead of more text of the line above.
+        # Otherwise a line that continues an unfinished term (open brackets, trailing operator) joins
+        # it, as does a deeper line under a tactic whose term argument spans several lines (`apply` /
+        # `refine` on a line of their own, then the term indented below).
+        # Lean style often puts that bullet at the column of `t` itself.
+        if (
+            last is not None
+            and _strip_comments(last.text).endswith("<;>")
+            and re.match(r"[·.]\s", text)
+            and any(n is last for _, n in stack)
+        ):
+            while stack[-1][1] is not last:
+                stack.pop()
+            node = ProofNode(text=text, line=lineno, column=width)
+            last.children.append(node)
+            stack.append((max(width, stack[-1][0] + 0.25), node))
+            last = node
+            continue
         if last is not None and (
             _unfinished(last.text)
-            or (width > last.column and (_term_continues(last.text) or _starts_with_operator(text)))
+            or (width > last.column and _starts_with_operator(text))
+            or (_continues_inner_tactic(last, width) and not text.startswith("_ "))  # next `calc` step
         ):
             last.text += " " + text
             continue
@@ -251,6 +313,11 @@ def parse_proof_tree(proof: str) -> ProofNode:
             while stack[-1][0] >= width:
                 stack.pop()
             key = width
+            parent = stack[-1][1]
+            if _resumes_term(parent, width):
+                parent.text += " " + text
+                last = parent
+                continue
         node = ProofNode(text=text, line=lineno, column=width)
         stack[-1][1].children.append(node)
         stack.append((key, node))
@@ -258,15 +325,36 @@ def parse_proof_tree(proof: str) -> ProofNode:
     return root
 
 
+def _resumes_term(parent: ProofNode, width: int) -> bool:
+    """A line left of the steps already under `parent` but right of `parent` itself cannot be
+    another of those steps (the steps of one tactic block share a column). Under a term or claim
+    tactic it is the term resuming after a nested `by` block:
+
+        have : ∀ p, … := fun p hp =>
+          have := foo fun e => by
+              subst e          <- steps of the nested `by`
+          bar this             <- the term of the outer `have` again
+    """
+    if parent.line < 0 or not parent.children or not parent.column < width < parent.children[0].column:
+        return False
+    first = _strip_comments(parent.text).split(maxsplit=1)[0]
+    return first in _TERM_TACTICS or first in _CLAIM_TACTICS
+
+
 def _unfinished(text: str) -> bool:
     code = _strip_comments(text)
     depth = sum(code.count(o) for o in "([{⟨") - sum(code.count(c) for c in ")]}⟩")
+    if re.search(r"\bat\s+(\S+\s+)*\*$", code.rstrip()):  # `simp … at *`: a location, not `*`
+        return depth > 0
     return depth > 0 or code.rstrip().endswith((",", ":", "<;>", "←", "=", "+", "*", "∧", "∨", "→", "↔"))
 
 
 # Tactics whose argument is a term, so that lines indented under them continue the term rather
 # than being sub-steps (unless the term ends in `by`/`=>`, which opens a tactic block).
-_TERM_TACTICS = ("apply", "refine", "refine'", "exact", "exacts", "use", "exists", "convert", "show")
+_TERM_TACTICS = (
+    "apply", "refine", "refine'", "exact", "exacts", "use", "exists", "convert", "convert!", "show",
+    "exact_mod_cast", "apply_mod_cast",
+)
 
 
 # Tactics that state a claim; while the claim has no `:=`/`by`/`from` yet, deeper lines continue it
@@ -275,13 +363,53 @@ _CLAIM_TACTICS = ("have", "haveI", "let", "letI", "suffices", "obtain", "rcases"
 
 
 def _term_continues(text: str) -> bool:
+    """Whether a deeper line below the step `text` continues its term rather than starting a
+    tactic block. Only `by` (and `with`, `from`) open such a block; a `=>` at the end of a term
+    tactic or of a claim's proof term ends a `fun`, whose body is still term, and `from`
+    (`suffices h : p from`) is always followed by a term."""
     code = _strip_comments(text).rstrip()
     first = code.split(maxsplit=1)[0] if code else ""
-    if code.endswith(("by", "=>", "from", "with")):
-        return False
-    if first in _TERM_TACTICS or re.search(r"\busing\b", code):  # `simpa [...] using f` + arguments below
+    if re.search(r"\bfrom$", code):
         return True
+    if code.endswith(("by", "with")):
+        return False
+    # A claim or `calc` step with its `:=` given (and no `by`, which ended above) is term from there on.
+    # (A `by` with a tactic after it on the same line does not open a block for the lines below:
+    # their column is left of that tactic, so they cannot be part of its block.)
+    in_term = first in _TERM_TACTICS or (first in _CLAIM_TACTICS + ("calc", "_") and ":=" in code)
+    if code.endswith("=>"):
+        return in_term
+    if in_term or re.search(r"\busing\b", code):  # `simpa [...] using f` + arguments below
+        return True
+    # A claim without its `:=` yet continues (`have h : Disjoint s` then `t := by` below).
     return first in _CLAIM_TACTICS and ":=" not in code
+
+
+def _inner_tactic(node: ProofNode) -> tuple[str, int]:
+    """The tactic a step runs and its column: for a bullet (`· exact foo`) or an alternative with
+    its tactic on the same line (`| zero => exact foo`, `case h => exact foo`) the part after the
+    bullet or `=>`; otherwise the step itself."""
+    m = re.match(r"[·.]\s+", node.text)
+    if m:
+        return node.text[m.end() :], node.column + m.end()
+    if node.text.startswith(("|", "case ", "next ", "next=>")):
+        code = _strip_comments(node.text)
+        k = code.find("=>")
+        if k >= 0 and code[k + 2 :].strip():
+            # The alternative's further tactics would have to start at the column of this one, so
+            # any deeper line continues it; report the alternative's own column.
+            return node.text[k + 2 :].strip(), node.column
+    return node.text, node.column
+
+
+def _continues_inner_tactic(node: ProofNode, width: int) -> bool:
+    """A line indented past the start of a step's tactic continues that tactic's term argument
+    (`· exact foo` with `bar` below it, deeper than `exact`). Lines at a bullet's tactic column
+    are further steps of the bullet's block, not continuations."""
+    inner, column = _inner_tactic(node)
+    if _strip_comments(inner).strip() in _TERM_TACTICS:  # `· convert!` alone: its term must follow,
+        return width > node.column  # even at the column where the bullet's next steps would start
+    return width > column and _term_continues(inner)
 
 
 # A deeper line that starts with an infix operator continues the line above (a long calc step or
@@ -289,7 +417,14 @@ def _term_continues(text: str) -> bool:
 _LEADING_OPERATORS = ("=", "≠", "≤", "<", "≥", ">", "+", "*", "/", "∣", "↔", "→", "∧", "∨", "∘", "•", "▸", "|>.", "<|")
 
 
+# Keywords that only ever continue a tactic (`simpa [...]` then `using h` on the next line,
+# `simp only [...]` then `at h`, `rcases h` then `with ⟨a, b⟩`); no tactic starts with them.
+_LEADING_KEYWORDS = re.compile(r"(using|at|with|generalizing)\b")
+
+
 def _starts_with_operator(text: str) -> bool:
+    if _LEADING_KEYWORDS.match(text):
+        return True
     return text.startswith(_LEADING_OPERATORS) and not text.startswith(("<;>", "=>"))
 
 

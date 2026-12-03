@@ -242,6 +242,11 @@ def _code(text: str) -> str:
     return text.split("--", 1)[0].strip()
 
 
+def _bracket_depth(lines: list[str]) -> int:
+    code = " ".join(_code(line) for line in lines)
+    return sum(code.count(o) for o in "([{⟨") - sum(code.count(c) for c in ")]}⟩")
+
+
 def unconfirmed_steps(root: ProofNode, states: ProofStates) -> list[ProofNode]:
     """Steps of the indentation tree at which Lean's info tree records no tactic.
 
@@ -263,3 +268,35 @@ def unconfirmed_steps(root: ProofNode, states: ProofStates) -> list[ProofNode]:
 
     walk(root)
     return out
+
+
+def joined_tactic_lines(root: ProofNode, states: ProofStates, proof: str) -> list[int]:
+    """Lines of the proof (0-based) where Lean starts a tactic at the line's first character but
+    the tree has no step: the opposite error to `unconfirmed_steps`, a real step that the parser
+    joined onto the line above as if it continued a term."""
+    lines = proof.splitlines()
+    nodes: set[int] = set()
+
+    def walk(node: ProofNode) -> None:
+        for child in node.children:
+            nodes.add(child.line)
+            walk(child)
+
+    walk(root)
+    out = set()
+    for t in states.tactics:
+        if t.kind in _WRAPPERS or not 0 <= t.line < len(lines) or t.line in nodes:
+            continue
+        text = lines[t.line]
+        if not text.strip() or t.col != len(text) - len(text.lstrip()):
+            continue
+        above = next((p for p in reversed(lines[: t.line]) if p.strip()), "")
+        if _code(above).endswith("<;>"):  # `t <;>` + the tactic it applies: one step on purpose
+            continue
+        # A tactic block inside an open bracket (`exact ⟨h, by` + its tactics + `⟩`) belongs to the
+        # term of the step it is in; the tree keeps such a term as one step on purpose.
+        owner = max((n for n in nodes if n < t.line), default=0)
+        if _bracket_depth(lines[owner : t.line]) > 0:
+            continue
+        out.add(t.line)
+    return sorted(out)

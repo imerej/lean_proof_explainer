@@ -150,6 +150,9 @@ python -m lpe goals benchmarks/pilot.toml --theorem Commute.add_pow
                                                    # each proof step with Lean's goal state after it
 python -m lpe contrast benchmarks/pilot.toml --theorem Commute.add_pow
                                                    # what routine tactics do on each part's goal
+python -m lpe treecheck Mathlib/Data/Nat benchmarks/pilot.toml --jobs 2
+                                                   # every tactic proof in these files: does the
+                                                   # proof tree agree with Lean? (see below)
 python -m lpe select --out benchmarks/my_set.toml --n 50 --min-lines 12 --max-lines 40 \
     --under Mathlib/NumberTheory                   # sample a new benchmark
 python -m lpe select --out benchmarks/new.toml --added-after 2026-07-01 --max-imports 1100 \
@@ -211,8 +214,23 @@ Lean starts a tactic (case alternatives and `calc` steps excepted). A step that 
 `--check-tree` turns any such step into an error; on the pilot and held-out sets none remain. Lines that
 continue the line above are joined to it: open brackets or a trailing operator, a deeper line under a
 term tactic (`apply`, `exact`, `refine`, …, or anything with `using`), under a claim that has no `:=`
-yet (`have h : P` with `P` continued below), or a deeper line that starts with an infix operator (a
-long statement broken before `=` or `≤`).
+yet (`have h : P` with `P` continued below) or whose proof term is continued (`have h := foo` with
+arguments below, `suffices h : P from` with the term below, a `calc` step's term), under a bullet or
+case alternative whose tactic is one of these (`· exact foo` with its argument below), or a deeper line
+that starts with an infix operator (a long statement broken before `=` or `≤`) or with `using`, `at`,
+`with` or `generalizing`. A bullet after `t <;>` is a sub-step of that line, and comment lines (also
+inside `/- … -/`) are skipped.
+
+`lpe treecheck` runs the same comparison on *every* tactic proof of whole files, with one Lean run per
+file (`GoalStates.lean` in `positions` mode, which skips printing goals; outputs cached in
+`.cache/treecheck/`). It reports steps that are not tactic starts and, in the other direction, lines
+where Lean starts a tactic but the tree has no step (a real step joined onto the line above as if it
+continued a term; tactics after `<;>` and tactic blocks inside an open bracket are part of their step on
+purpose and not reported). Arguments are Mathlib-relative files or directories, module names, or
+benchmark files; only files whose imports are built can be checked. On 414 files of the pilot's built
+import closure (2458 tactic proofs) every tree agrees with Lean; two files could not be elaborated by
+the stand-alone runner (a `private` lemma reported as unknown) and are listed as such. `--strict` exits
+with an error on any disagreement.
 
 The verdicts for `contrastive` come from `lean/TryTactics.lean`, which elaborates the same truncated file
 and, at the goal where each explained part starts (the claim of a `have … := by`, the goal of a case, the
@@ -259,7 +277,8 @@ lpe/dataset.py      rewards, best-of-n and preference pairs for `lpe export`
 lpe/llm.py          small Anthropic / OpenAI-compatible clients with an on-disk cache
 lpe/imports.py      import closures, to pick theorems that are cheap to check
 lpe/heldout.py      which theorems entered Mathlib after a date (git history of the checkout)
-lpe/cli.py          select · sanity · explain · goals · contrast · run · report · export
+lpe/treecheck.py    proof trees of whole files against Lean's tactic starts (`lpe treecheck`)
+lpe/cli.py          select · sanity · explain · goals · treecheck · contrast · run · report · export
 benchmarks/         theorem lists (TOML): pilot.toml, heldout.toml (added after 2026-07-01)
 scripts/            setup_lean.sh: toolchain + Mathlib build without the release/cache servers;
                     example.py: regenerate a worked example (examples/<name>/)
@@ -272,8 +291,9 @@ tests/              unit tests and a core-Lean fixture (no Mathlib needed)
 
 ## Limitations of the first version
 
-- The proof tree comes from indentation, not from Lean's elaboration (`lpe goals --check-tree` confirms
-  each step against Lean's tactic positions, but does not repair the tree). Goal states (the `grounded`
+- The proof tree comes from indentation, not from Lean's elaboration (`lpe goals --check-tree` and
+  `lpe treecheck` confirm each step against Lean's tactic positions, but do not repair the tree; the
+  layouts found so far were fixed in the parser instead). Goal states (the `grounded`
   strategy) are attached to tree nodes by the position of each node's first line, so a step whose tactic
   does not start at the beginning of its line (e.g. after `<;>` on a continuation) gets no state of its own.
   A focusing bullet (`·`) is shown only the first open goal, the one it works on.

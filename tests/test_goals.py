@@ -290,6 +290,105 @@ def test_claims_calc_steps_and_using_terms_continue_on_deeper_lines():
     assert [c.text for c in root.children[4].children] == ["exact x", "<;> simp"]
 
 
+def test_bullet_and_alternative_tactics_continue_past_their_own_column():
+    proof = (
+        "constructor\n"
+        "· exact foo\n"
+        "    (bar baz)\n"
+        "· refine ⟨?_, ?_⟩\n"
+        "  · simp\n"
+        "  · apply qux\n"
+        "      h\n"
+        "cases h with\n"
+        "| inl a => exact\n"
+        "    a.trans b\n"
+        "| inr b =>\n"
+        "  exact b\n"
+        "case h => simpa using\n"
+        "    hx\n"
+        "· convert!\n"
+        "  foo bar\n"
+        "    (baz qux)\n"
+        "  · simp"
+    )
+    root = parse_proof_tree(proof)
+    assert [c.text for c in root.children] == [
+        "constructor",
+        "· exact foo (bar baz)",
+        "· refine ⟨?_, ?_⟩",
+        "cases h with",
+        "case h => simpa using hx",
+        "· convert! foo bar (baz qux)",  # a bare term tactic takes the next line as its term
+    ]
+    assert [c.text for c in root.children[5].children] == ["· simp"]
+    assert root.children[1].is_leaf
+    assert [c.text for c in root.children[2].children] == ["· simp", "· apply qux h"]  # steps at the tactic's column
+    alts = root.children[3].children
+    assert [a.text for a in alts] == ["| inl a => exact a.trans b", "| inr b =>"]
+    assert [c.text for c in alts[1].children] == ["exact b"]
+
+
+def test_layouts_found_by_treecheck_in_mathlib():
+    # Each block is a layout `lpe treecheck` found split into fake steps in Mathlib files.
+    proof = (
+        "obtain ⟨x, rfl⟩ : n ∣ a := cop.dvd_of_dvd_mul_right\n"  # a claim's proof term, continued
+        "  ((foo bar).mpr baz)\n"
+        "simpa [maxPrimeFac]\n"  # `using` / `at` on the next line
+        "  using prime_of_mem _\n"
+        "simp only [preimage_sdiff,\n"
+        "  subset_def]\n"
+        "  at hf\n"
+        "suffices 0 < k from\n"  # `from` is followed by a term
+        "  ⟨k - 1, this⟩\n"
+        "/- a block comment\n"  # comment lines inside a proof
+        "   over two lines -/\n"
+        "have : ∀ p, q p := fun p =>\n"  # a term resuming after a nested `by` block
+        "  have := foo fun e => by\n"
+        "      subst e\n"
+        "  bar this\n"
+        "calc a ≤ b := le_of_foo\n"  # a calc step's term continued, then the next step
+        "    (baz _)\n"
+        "  _ = c := by simp\n"
+        "  _ = d := by rw [x]\n"
+        "obtain ⟨p⟩ :=\n"  # a term-mode `let … := by tac` does not open a block for the lines below
+        "  let f := fun i => by convert h\n"
+        "  let g : q := by\n"
+        "    simp\n"
+        "  foo f g"
+    )
+    root = parse_proof_tree(proof)
+    assert [c.text for c in root.children] == [
+        "obtain ⟨x, rfl⟩ : n ∣ a := cop.dvd_of_dvd_mul_right ((foo bar).mpr baz)",
+        "simpa [maxPrimeFac] using prime_of_mem _",
+        "simp only [preimage_sdiff, subset_def] at hf",
+        "suffices 0 < k from ⟨k - 1, this⟩",
+        "have : ∀ p, q p := fun p => have := foo fun e => by bar this",
+        "calc a ≤ b := le_of_foo (baz _)",
+        "obtain ⟨p⟩ := let f := fun i => by convert h let g : q := by foo f g",
+    ]
+    assert [c.text for c in root.children[4].children] == ["subst e"]
+    assert [c.text for c in root.children[5].children] == ["_ = c := by simp", "_ = d := by rw [x]"]
+    assert [c.text for c in root.children[6].children] == ["simp"]
+
+
+def test_declarations_inside_comments_are_not_found(tmp_path):
+    from lpe.extract import blank_comments
+    from lpe.heldout import declared_names
+
+    text = (
+        "/- old code\n/- nested -/\ntheorem gone : True := by\n  trivial\n-/\n"
+        "-- theorem also_gone : True := by trivial\n"
+        'def s := "-- not a comment"\n'
+        "theorem kept : True := by\n  trivial\n"
+    )
+    assert blank_comments(text).count("\n") == text.count("\n")
+    assert "-- not a comment" in blank_comments(text)
+    assert declared_names(text) == ["kept"]
+    f = tmp_path / "C.lean"
+    f.write_text(text.replace("kept", "gone"), encoding="utf-8")
+    assert find_declaration(f, "gone").start_line == 8  # the real one, not the commented-out one
+
+
 def test_where_proofs_are_rejected(tmp_path):
     f = tmp_path / "W.lean"
     f.write_text("theorem foo : p ↔ q where\n  mp h := by\n    exact h\n  mpr h := by\n    exact h\n", encoding="utf-8")
