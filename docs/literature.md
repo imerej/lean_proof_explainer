@@ -107,6 +107,33 @@ rule that the rebuilder sees only the statement and the explanation; and their m
 controls are the counterpart of a check we lack, that a paraphrased explanation (same content, no names)
 rebuilds as often as the original, which the masked rebuild approximates.
 
+**Lanham, Chen, Radhakrishnan, Steiner, Denison, Hernandez, Li, Durmus, Hubinger, Kernion, et al. *Measuring Faithfulness in Chain-of-Thought Reasoning.* arXiv:2307.13702, 2023.**
+<https://arxiv.org/abs/2307.13702>
+Tests whether a model's stated reasoning drives its answer by intervening on the reasoning and watching
+the answer: truncating it, paraphrasing it, padding it with filler, and inserting a mistake into one step
+(written by a separate model) before the rest is regenerated. How often the answer stays the same after an
+inserted mistake varies widely by task (on some multiple-choice tasks it almost never changes), and larger
+models tend to be less faithful by these tests. Mistakes were judged plausible by inspection only; whether
+an inserted mistake was actually wrong was not checked by a tool. Read in part.
+*Relevance to this repo:* the "adding mistakes" intervention is the corrupted-step control (ROADMAP item 3)
+applied to a reader instead of a writer: our rebuilder plays the role of the model that continues from the
+corrupted text. Two differences we can afford and they could not: the corruption is checked to be false by
+Lean (`lpe corrupt`), and the outcome is a Lean verdict rather than a multiple-choice answer.
+
+**Vaithinathan Aravindan, Kejriwal. *Fragile Thoughts: How Large Language Models Handle Chain-of-Thought Perturbations.* arXiv:2603.03332, 2026.**
+<https://arxiv.org/abs/2603.03332>
+Gives 13 models (3B to several hundred B parameters) a partial GSM8K solution with one of five
+perturbations (a wrong intermediate equation, skipped steps, irrelevant extra steps, unit changes, an
+appended false hint) and measures the accuracy of their completions. A wrong equation hurts small models
+badly (around half their accuracy) but the largest ones only by a few points, because they recompute and
+correct, sometimes saying so and sometimes silently; unit errors propagate even in large models. Read in
+part (first part of the HTML verbatim, the rest from a summary).
+*Relevance to this repo:* predicts what item 3 will find: a strong rebuilder will often rebuild from an
+explanation with a wrong arithmetic claim, so the control's effect size depends on the rebuilder, and the
+"rebuilt despite the false claim" share in `lpe report` should be read per rebuilder model. It also
+suggests corruptions beyond arithmetic slips (a changed quantity or scale that keeps the argument shape),
+which are the ones large models fail to notice.
+
 ## Informalization of Mathlib
 
 **Gao, Wang, Jiang, Gao, Qin, Xu, Dong. *Herald: A Natural Language Annotated Lean 4 Dataset.* ICLR 2025. arXiv:2410.10878.**

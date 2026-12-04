@@ -18,17 +18,26 @@ item numbers are kept, so the log can refer to them.
    as `lean_notation` and reported as the "Lean notation" column). Hattori et al. 2025 report better step
    translations with states; whether that survives a rebuild test is open.
 
-3. **Corrupted-step control.** Take the real explanation, change one intermediate claim (swap an
-   inequality, drop a hypothesis, delete a step), and rebuild. If success does not drop, the rebuilder
-   is not following the explanation. Motivated by the local perturbations of Gui et al. 2026. Include
-   near-miss corruptions (off-by-one bounds, slightly weaker hypotheses), the analogue of the "nearby
-   negatives" of Press & Golubev 2026. FaithformBench (Cornish et al. 2026) shows strong formalizers
-   "silently correct" invalid steps, so expect a capable rebuilder to do the same; borrow their check
-   that a corruption is real: formalize the corrupted claim as a `have` at the node's goal and keep it
-   only if Lean refutes it (proves its negation with a routine tactic), so a "corruption" that is still
-   true is not counted.
-   *Measure:* success(real) − success(corrupted), per theorem; the share of rebuilds that succeed despite
-   a verified-false claim (silent correction).
+3. **Corrupted-step control: measure it and widen it.** `lpe corrupt` and the `corrupted` strategy
+   (see Done) exist: a variant of one `have`/`obtain`/`replace` claim, kept only if Lean proves its
+   negation at the next step (with the claim as a hypothesis), edited into the `flat` explanation, and paired with `flat` in the
+   report. Still to do: (a) run it with real models next to `flat` (and with two rebuilders of different
+   strength, since Vaithinathan Aravindan & Kejriwal 2026 find that large models recompute and correct an
+   inserted arithmetic error while small ones follow it); (b) proofs without stated claims (see the log of
+   2026-12-05) get no corruption: corrupt a goal from `lpe goals` instead (the goal after a node, refuted
+   the same way) and have the explainer edit the sentence that states it; (c) more kinds: a dropped
+   hypothesis of a `have` with binders, a changed quantity or scale that keeps the argument's shape (the
+   kind of error large models fail to notice), a swapped quantifier; (d) corrupt the `grounded`
+   explanation as well, whose node-by-node structure makes the edited sentence easy to locate. Also check
+   the edit: the corrupted text must state the variant (claim matching as in item 11) and differ from
+   `flat` only there (diff length). (e) On both benchmarks every refuted variant is a negation
+   (`reverse` kind); no strict/off-by-one/operator near miss was refuted, because near misses of a true
+   claim are mostly contingent, not false. Near misses that are false need a different source: an
+   off-by-one in an equation between closed terms, or a bound changed past the value the proof
+   establishes (read from the goal states), checked the same way.
+   *Measure:* success(real) − success(corrupted) per rebuilder; the share of rebuilds that succeed
+   despite a verified-false claim (silent correction), as in FaithformBench (Cornish et al. 2026) and the
+   "adding mistakes" test of Lanham et al. 2023.
 
 4. **Step-level reconstruction with diagnosis.** Rebuild one sub-proof (`have` block, case) at a time
    from its node explanation, with the rest of the proof fixed. This localizes *which* node's
@@ -64,7 +73,9 @@ item numbers are kept, so the log can refer to them.
 
 10. **Distillation loop.** `lpe export` (see Done) writes rewarded explanations, best-of-n SFT examples
     with the one-pass `flat` prompt as input, and preference pairs; `run --explanations N` (see Done) gives
-    best-of-n several samples per strategy to choose from. Still missing: (b) a fine-tuning run of a small open explainer on
+    best-of-n several samples per strategy to choose from. Also missing: (d) hard negatives in `pairs`: the real explanation
+    chosen over its `corrupted` edit (item 3) whatever either rebuilt, so preference training cannot reward
+    an explanation the rebuilder had to correct. Still missing: (b) a fine-tuning run of a small open explainer on
     the `sft` export, then (c) a second round in which the fine-tuned model is the explainer, as in the
     chess recipe. *Measure:* masked rebuild success of the fine-tuned one-pass explainer against the
     teacher's `flat` and `recursive` on held-out theorems (item 9), at equal leakage.
@@ -217,3 +228,8 @@ item numbers are kept, so the log can refer to them.
   `from` followed by its term, a term resuming after a nested `by`, continuation lines starting with
   `using`/`at`/`with`, `simp … at *`, a bullet after `t <;>`, comment blocks inside proofs, and
   declarations inside block comments (no longer found by `find_declaration`, `select` or `treecheck`).
+- 2026-12-05 — Corrupted-step control (item 3, code part): `lpe corrupt` (`lpe/corrupt.py`;
+  `TryTactics.lean` gains per-position tactics) writes variants of each claim a proof states and keeps
+  those whose negation Lean proves at the claim's step; the `corrupted` strategy edits the `flat`
+  explanation to assert the first such variant, and `lpe report` pairs it with `flat`. Corrupted
+  explanations are never exported as training targets.

@@ -680,3 +680,70 @@ hundred files and fixes what turned up.
 - Item 24(a): `treecheck` on all ~1100 built Mathlib modules (about 25 minutes on 2 cores) and on any
   new benchmark before it is used; 24(b), the two files the runner cannot elaborate.
 - Still open: item 3 (corrupted-step control with the refutation check).
+
+## 2026-12-05 (Sat) — corrupted-step control and hard negatives
+
+Saturday focus is the training pipeline. Rewards so far credit an explanation for whatever the rebuilder
+manages, and a strong rebuilder can rebuild from an explanation that is wrong in a step: FaithformBench
+(Cornish et al. 2026) calls this silent correction, and Fragile Thoughts (Vaithinathan Aravindan &
+Kejriwal 2026, added tonight) finds large models recompute and correct an inserted arithmetic error. Until
+that is measured, a high reward does not show that the explanation's content was used, and preference
+data built from rewards alone cannot prefer a right explanation over a wrong one that the rebuilder
+corrected. Tonight builds the Lean side of ROADMAP item 3 (verified-false claims), the control strategy
+that uses them, and hard-negative preference pairs from it.
+
+**Changed**
+
+- `lean/TryTactics.lean`: optional `extra` list of tactics tried at one position only. Existing output
+  unchanged (the worked example's verdicts are byte-identical).
+- `lpe/corrupt.py`, `lpe corrupt BENCH [--theorem]`: the claims of a proof (`have h : P`, `obtain … : P`,
+  `replace h : P`, when another step follows), up to eight variants of each (`strict`: `≤` ↔ `<`;
+  `off_by_one`: a numeral ±1; `operator`: `+`/`-`/`*` swapped; `reverse`: one relation negated), and for
+  each, Lean's attempt to prove its negation at the step after the claim, where the claim is a hypothesis
+  (`decide`, or `omega`/`simp_all`/`norm_num`/`linarith`/`nlinarith` after `intro`). Only refuted variants
+  are corruptions; a claim whose own negation is provable marks a contradictory context and is skipped.
+  Cached in `.cache/corrupt/`.
+  A first version tested the variants at the claim's own step, without the claim in scope: on the pilot
+  none of 15 variants was refuted, since refuting a near miss there amounts to re-proving the claim with a
+  routine tactic. With the claim in scope: pilot 6 of 22 refuted (4 of 12 theorems get a corruption),
+  held-out 1 of 42 (1 of 12). Every refuted variant is a negation; no strict/off-by-one/operator near miss
+  was refuted, because near misses of a true claim are mostly contingent (`2 < p` for a prime `p`), not
+  false. Half the pilot proofs state no claim at all (the worked example's theorem among them).
+- `corrupted` strategy (`explain.corrupt_explanation`): the `flat` explanation (same cached sample) edited
+  by the explainer to assert the chosen variant, changing as little as possible; the row's trace records
+  claim, variant, kind, refuting tactic and whether the text changed. Theorems without a refuted variant
+  are skipped with a message.
+- `lpe report`: a "Corrupted-step control" table pairing `flat` and `corrupted` per theorem (both, real
+  only, corrupted only, neither; Δ, exact McNemar p, and the share rebuilt despite the false claim).
+  Edits that left the text unchanged are left out and counted.
+- `lpe export --format pairs --hard-negatives` (`dataset.corruption_pairs`): each `flat` explanation
+  chosen over its corrupted edit, whatever either rebuilt. `corrupted` rows are never candidates.
+- Worked example: stage 3 now includes `lpe corrupt` (no claims in this proof, so `corrupted` is skipped
+  there); `run.sh` passes `corrupted` to `lpe run`.
+- `docs/literature.md`: Lanham et al. 2023 (inserted mistakes as a faithfulness test) and Fragile
+  Thoughts (2026). ROADMAP item 3 rewritten around what is left (real runs, goal-level corruptions for
+  proofs without claims, false near misses), item 10(d) for hard negatives.
+
+**Verified**
+
+- New tests (`tests/test_corrupt.py`): claim extraction (binders, `obtain`, bullets, no claim), mutation
+  kinds and the operators they must not touch (`:=`, `<;>`, `=>`, identifiers with digits), interpreting
+  verdicts (refuted / open / contradictory context / no tactic), the pick order, Lean on the core fixture
+  (`m + (k + 2) = …` refuted; `b < b + c` not refuted next to `b ≤ b + c`, `b > b + c` refuted; cache
+  hit), and `run` → `report` → `export` with the strategy (rows, skip message, table, no corrupted text
+  in records or plain pairs, one hard-negative pair).
+- `python3 -m pytest -q`: 108 passed with Lean built (99 before). `python3 -m lpe sanity` on `pilot.toml`
+  and `heldout.toml` (`--jobs 2`): 12 + 12 ok, after building both closures from a fresh checkout.
+  `scripts/example.py --no-model` reproduces every committed Lean output of the worked example.
+- Mock end-to-end run on the pilot with real Lean checking (`none,flat,corrupted`, mock explainer, mock
+  rebuilder returning the original proof unless the explanation was edited) through `run`, `report` and
+  `export --hard-negatives`: 4 corrupted rows, report table and 4 pairs as expected. Plumbing only: no
+  model API key was available, so there are no real results, and the worked example's stage 5 is still
+  pending.
+
+**Next**
+
+- With a key: item 1 with `corrupted` added, and item 3(a) with two rebuilders of different strength.
+- Item 3(b): corrupt goals from `lpe goals` for proofs without claims, so the control covers more than 4
+  pilot theorems; 3(e): false near misses rather than negations.
+- Still open: 24(b) (two files the stand-alone runner cannot elaborate), item 9(b) (grow the held-out set).
