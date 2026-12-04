@@ -39,6 +39,12 @@ Three output formats:
   pairs    preference pairs per theorem (chosen, rejected) whose rewards differ by at least
            `min_margin`, for DPO-style training, again with the `flat` prompt as input.
 
+With `hard_negatives`, `pairs` also gets one pair per `corrupted` row (see `corrupt.py`): the `flat`
+explanation it was edited from, chosen, against the edit, which asserts a claim Lean refutes, rejected,
+whatever either rebuilt. Rewards alone cannot give this preference: a rebuilder that silently corrects
+the false claim gives both texts the same success. The `flat` explanation must itself be a candidate
+(so `skip_easy` and the success mode apply to it as to any other pair).
+
 Theorems the rebuilder proves with no explanation at all (`none` succeeded) say little about any
 explanation; `skip_easy` drops them from `sft` and `pairs`. Each candidate records that baseline.
 """
@@ -299,3 +305,38 @@ def pair_example(chosen: Candidate, rejected: Candidate) -> dict:
         "meta": {"theorem": chosen.theorem, "chosen_id": chosen.id, "rejected_id": rejected.id,
                  "chosen_strategies": chosen.strategies, "rejected_strategies": rejected.strategies},
     }  # fmt: skip
+
+
+def corruption_pairs(rows: Iterable[dict], cands: Iterable[Candidate], skip_easy: bool = False) -> list[dict]:
+    """Hard-negative preference pairs: each changed, unmasked `corrupted` row against the `flat`
+    explanation of the same theorem and explanation sample, if that explanation is a candidate."""
+    rows = list(rows)
+    by_text = {(c.theorem, c.text): c for c in cands if not (skip_easy and c.baseline)}
+    flat = {
+        (r["theorem"], r.get("explanation_sample", 0)): r.get("explanation") or ""
+        for r in rows
+        if r.get("strategy") == "flat" and not r.get("masked")
+    }
+    out, seen = [], set()
+    for r in rows:
+        if r.get("strategy") != "corrupted" or r.get("masked"):
+            continue
+        trace = (r.get("trace") or [{}])[0]
+        if not trace.get("changed"):
+            continue
+        chosen = by_text.get((r["theorem"], flat.get((r["theorem"], r.get("explanation_sample", 0)), "")))
+        rejected = r.get("explanation") or ""
+        if chosen is None or not rejected.strip() or (chosen.id, rejected) in seen:
+            continue
+        seen.add((chosen.id, rejected))
+        out.append({
+            "prompt": _prompt(chosen),
+            "chosen": chosen.text,
+            "rejected": rejected,
+            "reward_chosen": round(chosen.reward, 4),
+            "reward_rejected": None,
+            "meta": {"theorem": chosen.theorem, "chosen_id": chosen.id, "kind": "corrupted",
+                     "claim": trace.get("claim"), "corrupted": trace.get("corrupted"),
+                     "refuted_by": trace.get("refuted_by"), "rejected_rebuilt": bool(r.get("success"))},
+        })  # fmt: skip
+    return out

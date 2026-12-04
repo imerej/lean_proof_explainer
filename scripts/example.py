@@ -13,6 +13,7 @@ Stages
   2  out/2_tree.txt              the proof tree `lpe` builds, with the explainer calls it will make
   3  out/3_goals.txt             `python3 -m lpe goals ...`      (needs the Mathlib build)
      out/3_contrast.txt          `python3 -m lpe contrast ...`   (needs the Mathlib build)
+     out/3_corrupt.txt           `python3 -m lpe corrupt ...`    (needs the Mathlib build)
   4  out/4_prompts/<strategy>/   the exact prompts of each explainer call, node by node, recorded
                                  with a stand-in model whose replies are placeholders; plus the
                                  rebuilder's prompt for the `none` baseline
@@ -56,7 +57,7 @@ PROJECT = ROOT / "lean"
 MATHLIB = PROJECT / ".lake" / "packages" / "mathlib"
 STRATEGIES = ("flat", "recursive", "grounded", "contrastive")
 # A one-theorem benchmark has no second theorem to borrow a decoy explanation from.
-RUN_STRATEGIES = "none,flat,recursive,grounded,contrastive"
+RUN_STRATEGIES = "none,flat,recursive,grounded,contrastive,corrupted"
 DEFAULT_EXPLAINER = "anthropic:claude-opus-5-5"
 DEFAULT_RECONSTRUCTOR = "anthropic:claude-haiku-5-5"
 
@@ -342,6 +343,9 @@ def main(argv: list[str] | None = None) -> int:
             (out / "3_contrast.txt").write_text(
                 run_cli(["contrast", rel, "--theorem", name, *cache_arg]), encoding="utf-8"
             )
+            (out / "3_corrupt.txt").write_text(
+                run_cli(["corrupt", rel, "--theorem", name, *cache_arg]), encoding="utf-8"
+            )
             states = GoalExtractor(PROJECT, cache_dir=cache.parent / "goals").states(decl)
             runner = ContrastRunner(PROJECT, alternatives=list(DEFAULT_ALTERNATIVES), cache_dir=cache.parent / "contrast")
             contrasts = runner.contrasts(decl, states)
@@ -350,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
             hw = stage_handwritten(decl, example)
             if hw is not None:
                 (out / "5_handwritten.txt").write_text(hw, encoding="utf-8")
-        print("stage 3 written (goal states, contrasts)")
+        print("stage 3 written (goal states, contrasts, corruptions)")
     else:
         print(f"stage 3 skipped: {entry['file']} is not built (see scripts/setup_lean.sh)")
 

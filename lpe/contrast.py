@@ -171,10 +171,21 @@ class ContrastRunner:
             atomic_write_text(path, result.to_json())
         return result
 
-    def _run(self, decl: Declaration, source: str, targets: list[tuple[int, int]]) -> Contrasts:
+    def run_extra(self, decl: Declaration, source: str, extra: list[dict]) -> Contrasts:
+        """Run per-position tactics only: `extra` is `[{"line", "col", "tactics"}]` in proof
+        coordinates. Uncached (the caller caches what it derives from the verdicts)."""
+        return self._run(decl, source, [], extra)
+
+    def _run(
+        self, decl: Declaration, source: str, targets: list[tuple[int, int]], extra: list[dict] | None = None
+    ) -> Contrasts:
         first = proof_first_line(decl)
         positions = [[line + first, col + decl.proof_indent] for line, col in targets]
         probe = {"positions": positions, "tactics": self.alternatives, "maxHeartbeats": self.heartbeats}
+        if extra:
+            probe["extra"] = [
+                {"line": e["line"] + first, "col": e["col"] + decl.proof_indent, "tactics": e["tactics"]} for e in extra
+            ]
         tmp_files: list[Path] = []
         try:
             for suffix, text in ((".lean", source), (".json", json.dumps(probe))):

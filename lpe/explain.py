@@ -21,6 +21,11 @@
              helps through its form alone (a longer prompt, a confident tone, generic
              proof advice) rather than through its content. A strategy that does not
              beat `decoy` is not conveying anything about the proof. See `decoy_explanation`.
+  corrupted  control: the `flat` explanation, edited by the explainer so that one intermediate
+             claim is replaced by a variant (near miss or negation) that Lean refutes in the
+             claim's context (see `corrupt.py`). If this rebuilds as often as `flat`, the
+             rebuilder is not following the explanation (or silently corrects it). See
+             `corrupt_explanation`.
 """
 
 from __future__ import annotations
@@ -75,6 +80,18 @@ is needed. If no routine method closes the goal, say in mathematical terms what 
 (for instance: it is not linear arithmetic, it needs an induction, it needs a specific identity or an \
 auxiliary bound); if one does close it, say briefly that the claim is routine and do not invent a deeper \
 reason. Report only what the verdicts show; do not name the tactics."""
+
+
+CORRUPT_SYSTEM = """You edit explanations of formal proofs for a controlled experiment. You are given an \
+explanation of a proof, a claim the proof establishes along the way, and a false variant of that claim. \
+Rewrite the explanation so that it asserts the false variant instead of the true claim, at the point \
+where the proof establishes it, and wherever the explanation later restates it.
+- Change as little as possible: keep every other sentence word for word.
+- State the false variant with the same confidence and in the same style (words or formulas) that the \
+explanation uses for its claims. Do not hedge, and do not say or hint that anything was changed.
+- If the explanation never states this claim, add one sentence asserting the false variant where the \
+proof establishes the true claim.
+Output only the rewritten explanation."""
 
 
 @dataclass
@@ -139,6 +156,38 @@ def decoy_explanation(donor: Declaration, llm: LLM | None) -> Explanation:
         raise ValueError("strategy 'decoy' needs an explainer model")
     ex = explain(donor, "flat", llm)
     return Explanation("decoy", ex.text, calls=ex.calls, trace=[{"node": "donor", "name": donor.name}])
+
+
+def corrupt_explanation(decl: Declaration, base: "Explanation", corruption, llm: LLM | None) -> "Explanation":
+    """`base` rewritten so that it asserts `corruption.corrupted` (false, refuted by Lean) instead
+    of the claim `corruption.claim` made at proof line `corruption.line` (a `corrupt.Corruption`).
+
+    The trace records the corruption, and whether the edit changed the text at all: an unchanged
+    text means the control did not take place for this theorem."""
+    if llm is None:
+        raise ValueError("strategy 'corrupted' needs an explainer model")
+    step = decl.proof.splitlines()[corruption.line].strip() if corruption.line >= 0 else ""
+    user = (
+        f"Theorem:\n```lean\n{decl.statement_in_context}\n```\n\n"
+        f"Explanation:\n\n{base.text}\n\n"
+        f"The proof step\n```lean\n{step}\n```\nestablishes the claim\n```lean\n{corruption.claim}\n```\n"
+        f"Replace it by this false variant:\n```lean\n{corruption.corrupted}\n```"
+    )
+    text = llm.chat(CORRUPT_SYSTEM, user).strip()
+    trace = [
+        {
+            "node": "corruption",
+            "base": base.strategy,
+            "line": corruption.line,
+            "claim": corruption.claim,
+            "corrupted": corruption.corrupted,
+            "kind": corruption.kind,
+            "change": corruption.change,
+            "refuted_by": corruption.refuted_by,
+            "changed": text != base.text.strip(),
+        }
+    ]
+    return Explanation("corrupted", text, calls=base.calls + 1, trace=trace)
 
 
 def pick_donor(files: list[str], index: int) -> int:

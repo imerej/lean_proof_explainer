@@ -15,7 +15,8 @@ from pathlib import Path
 
 from . import dataset, results
 from .contrast import DEFAULT_ALTERNATIVES, ContrastRunner, probe_targets, render_verdicts, verdict_summary
-from .explain import decoy_explanation, explain, leakage, mask_identifiers, pick_donor
+from .corrupt import CorruptionRunner, render
+from .explain import corrupt_explanation, decoy_explanation, explain, leakage, mask_identifiers, pick_donor
 from .extract import find_declaration, parse_proof_tree
 from .heldout import declared_names, qualified_name
 from .goals import GoalExtractor, render_goals, step_view, unconfirmed_steps
@@ -165,6 +166,34 @@ def _contrast_runner(args) -> ContrastRunner:
     )
 
 
+def _corruption_runner(args) -> CorruptionRunner:
+    return CorruptionRunner(
+        args.project,
+        heartbeats=args.refute_heartbeats,
+        timeout=args.timeout,
+        cache_dir=Path(args.cache).parent / "corrupt",
+    )
+
+
+def cmd_corrupt(args) -> None:
+    """Print each claim of each proof with its near-miss variants and whether Lean refutes them."""
+    runner = _corruption_runner(args)
+    total = refuted = 0
+    for entry, decl in load_bench(Path(args.bench), args.project):
+        if args.theorem and entry["name"] != args.theorem:
+            continue
+        corr = runner.corruptions(decl)
+        print(f"## {entry['name']}\n")
+        print(render(corr))
+        pick = corr.pick()
+        if pick:
+            print(f"\ncorrupted strategy uses: `{pick.claim}` → `{pick.corrupted}` (line {pick.line + 1})")
+        print()
+        total += len(corr.items)
+        refuted += len(corr.refuted)
+    print(f"{refuted} of {total} variants refuted by Lean")
+
+
 def cmd_contrast(args) -> None:
     """Print, for each explained part of each proof, what routine alternatives do on its goal."""
     extractor = _goal_extractor(args)
@@ -296,13 +325,22 @@ def _print_check_stats(checker) -> None:
         )
 
 
-def _explanation_for(i: int, strategy: str, bench, files, explainer, goals, runner, args):
+def _explanation_for(i: int, strategy: str, bench, files, explainer, goals, runner, args, corrupter=None):
     """The explanation of theorem `i` under `strategy`, or a one-line reason why it cannot be made
-    (no goal states or no verdicts for `grounded`/`contrastive`). `explainer` may be a sampled view
-    (`LLM.sampled`)."""
+    (no goal states or no verdicts for `grounded`/`contrastive`, no refuted corruption for
+    `corrupted`). `explainer` may be a sampled view (`LLM.sampled`)."""
     decl = bench[i][1]
     if strategy == "decoy":
         return decoy_explanation(bench[pick_donor(files, i)][1], explainer), None
+    if strategy == "corrupted":
+        corr = corrupter.corruptions(decl)
+        if corr.error:
+            return None, "no corruptions: " + _first_line(corr.error)
+        pick = corr.pick()
+        if pick is None:
+            return None, "no claim of the proof has a variant Lean refutes"
+        # The same sample of `flat` (a cache hit when `flat` ran first), edited at one claim.
+        return corrupt_explanation(decl, explain(decl, "flat", explainer), pick, explainer), None
     if strategy not in ("grounded", "contrastive"):
         return explain(decl, strategy, explainer, min_children=args.min_children), None
     states = goals.states(decl)
@@ -329,6 +367,7 @@ def cmd_run(args) -> None:
     strategies = args.strategies.split(",")
     goals = _goal_extractor(args) if {"grounded", "contrastive"} & set(strategies) else None
     runner = _contrast_runner(args) if "contrastive" in strategies else None
+    corrupter = _corruption_runner(args) if "corrupted" in strategies else None
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     done = set()
@@ -367,7 +406,7 @@ def cmd_run(args) -> None:
                     continue
                 t0 = time.monotonic()
                 view = explainer.sampled(temperature, k) if explainer else None
-                ex, skipped = _explanation_for(i, strategy, bench, files, view, goals, runner, args)
+                ex, skipped = _explanation_for(i, strategy, bench, files, view, goals, runner, args, corrupter)
                 if ex is None:
                     print(f"! {entry['name']:<40} {strategy:<10} skipped, {skipped}", flush=True)
                     continue
@@ -430,7 +469,7 @@ def _for_each(items, fn, jobs: int) -> list:
 # ------------------------------------------------------------------ report
 
 
-STRATEGY_ORDER = {"none": 0, "decoy": 1, "flat": 2, "recursive": 3, "grounded": 4, "contrastive": 5}
+STRATEGY_ORDER = {"none": 0, "decoy": 1, "flat": 2, "recursive": 3, "grounded": 4, "contrastive": 5, "corrupted": 6}
 
 
 def _label(key: tuple) -> str:
@@ -529,7 +568,49 @@ def cmd_report(args) -> None:
             " within each section. With few theorems the bootstrap interval is too narrow; trust p. A result"
             " that is not significant is unresolved, not evidence of no effect."
         )
+    _report_corruption(rows)
     _report_explanation_samples(all_rows)
+
+
+def _report_corruption(rows: list[dict]) -> None:
+    """Corrupted-step control: the flat explanation against the same explanation with one claim
+    replaced by a false variant. A rebuilder that follows the explanation should fail more often
+    with the false claim; a rebuild that succeeds anyway corrected (or ignored) it."""
+    pairs: dict[bool, list[tuple[bool, bool]]] = defaultdict(list)
+    by: dict[tuple, dict] = defaultdict(dict)
+    unchanged = 0
+    for r in rows:
+        if r["strategy"] in ("flat", "corrupted"):
+            by[(r["theorem"], bool(r["masked"]))][r["strategy"]] = r
+    for (_thm, masked), v in sorted(by.items()):
+        if len(v) < 2:
+            continue
+        trace = (v["corrupted"].get("trace") or [{}])[0]
+        if trace.get("changed") is False:
+            unchanged += 1
+            continue
+        pairs[masked].append((bool(v["flat"]["success"]), bool(v["corrupted"]["success"])))
+    if not pairs:
+        return
+    print("\nCorrupted-step control (flat explanation vs. the same with one claim replaced by a variant Lean refutes):\n")
+    print("| masked | n | both | real only | corrupted only | neither | Δ real − corrupted | p | rebuilt despite the false claim |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for masked in sorted(pairs):
+        ps = pairs[masked]
+        n = len(ps)
+        both = sum(a and b for a, b in ps)
+        real = sum(a and not b for a, b in ps)
+        corr = sum(b and not a for a, b in ps)
+        print(
+            f"| {'yes' if masked else 'no'} | {n} | {both} | {real} | {corr} | {n - both - real - corr} | "
+            f"{(real - corr) / n:+.0%} | {mcnemar_exact(real, corr):.3g} | {(both + corr) / n:.0%} |"
+        )
+    note = f" {unchanged} pair(s) where the edit left the text unchanged are left out." if unchanged else ""
+    print(
+        "\nA rebuilder that follows the explanation rebuilds less often from the corrupted one (Δ > 0). The last"
+        " column is the share of corrupted explanations rebuilt anyway: the false claim was corrected or"
+        f" ignored.{note}"
+    )
 
 
 def _report_explanation_samples(rows: list[dict]) -> None:
@@ -622,6 +703,8 @@ def cmd_export(args) -> None:
         records = [dataset.sft_example(c) for c in dataset.best_of_n(cands, args.min_reward, args.skip_easy)]
     else:
         records = [dataset.pair_example(a, b) for a, b in dataset.preference_pairs(cands, args.min_margin, args.skip_easy)]
+        if args.hard_negatives:
+            records += dataset.corruption_pairs(rows, cands, args.skip_easy)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8") as fh:
@@ -696,6 +779,14 @@ def main(argv: list[str] | None = None) -> None:
     _contrast_args(s)
     s.set_defaults(fn=cmd_contrast)
 
+    s = sub.add_parser("corrupt", help="print variants (near misses, negations) of each claim in a proof and whether Lean refutes them")
+    s.add_argument("bench")
+    s.add_argument("--theorem")
+    s.add_argument("--timeout", type=int, default=1800)
+    s.add_argument("--cache", default=".cache/llm", help="results are cached next to it, in <parent>/corrupt")
+    s.add_argument("--refute-heartbeats", type=int, default=20000, help="per refutation attempt, in thousands")
+    s.set_defaults(fn=cmd_corrupt)
+
     s = sub.add_parser("goals", help="print Lean's goal state after each proof step")
     s.add_argument("bench")
     s.add_argument("--theorem")
@@ -727,9 +818,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument(
         "--strategies",
         default="none,flat,recursive",
-        help="comma-separated: none, decoy, flat, recursive, grounded, contrastive "
+        help="comma-separated: none, decoy, flat, recursive, grounded, contrastive, corrupted "
         "(decoy = another theorem's flat explanation; grounded = recursive + Lean goal states; "
-        "contrastive = grounded + Lean's verdict on routine alternative tactics)",
+        "contrastive = grounded + Lean's verdict on routine alternative tactics; "
+        "corrupted = flat with one claim replaced by a variant Lean refutes)",
     )
     s.add_argument("--explainer", help="model for explanations, e.g. anthropic:claude-opus-5-5")
     s.add_argument("--reconstructor", required=True, help="model that rebuilds proofs")
@@ -769,6 +861,7 @@ def main(argv: list[str] | None = None) -> None:
         help="always run Lean, instead of reusing verdicts on identical candidates from <cache parent>/check",
     )
     _contrast_args(s)
+    s.add_argument("--refute-heartbeats", type=int, default=20000, help="per refutation attempt (corrupted strategy)")
     s.add_argument("--overwrite", action="store_true", help="replace the output file instead of resuming it")
     s.set_defaults(fn=cmd_run)
 
@@ -807,6 +900,11 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--min-margin", type=float, default=0.5, help="pairs: minimum reward difference")
     s.add_argument("--skip-easy", action="store_true", help="sft/pairs: drop theorems rebuilt with no explanation")
     s.add_argument("--include-masked", action="store_true", help="also use masked rows (text with [lemma] holes)")
+    s.add_argument(
+        "--hard-negatives",
+        action="store_true",
+        help="pairs: also prefer each flat explanation over its corrupted edit (rows of the corrupted strategy)",
+    )
     s.add_argument("--bench", help="benchmark file, for rows written before rows carried statement and proof")
     s.set_defaults(fn=cmd_export)
 

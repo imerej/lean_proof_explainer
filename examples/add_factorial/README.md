@@ -205,6 +205,23 @@ low-level file does not import them; the checker builds candidates inside the sa
 proof cannot use them either. Of the three that run, none closes any part of the proof, including the
 `i = 1` arm. That is what the `contrastive` strategy passes to the explainer.
 
+`python3 -m lpe corrupt ... --theorem ...` looks for the claims the proof states (`have h : P`,
+`obtain … : P`, `replace`) and tests near-miss and negated variants of each with Lean, for the
+`corrupted` control (a `flat` explanation edited to assert one false claim):
+
+```
+## Nat.add_factorial_succ_le_factorial_add_succ
+
+(no claims in this proof)
+
+0 of 0 variants refuted by Lean
+```
+
+This proof states no intermediate claim of its own (its steps are rewrites, `apply` and a case split),
+so there is nothing to corrupt and `lpe run` skips the `corrupted` strategy for this theorem. Proofs
+with `have` steps get a table of variants, each marked "refuted by" the tactic that proved its negation,
+or "not refuted".
+
 ## 4. The prompts the explainer receives
 
 These are the exact (system, user) prompts, recorded by running the strategies with a stand-in model.
@@ -1099,7 +1116,7 @@ No explanation is available; find a proof yourself.
 ## 5a. Explanations, rebuilt proofs, report and export (model)
 
 `run.sh` runs `lpe explain` for each strategy, then `lpe run` on the one-theorem benchmark with
-`none,flat,recursive,grounded,contrastive`, masked and unmasked, one sample and one repair round from
+`none,flat,recursive,grounded,contrastive,corrupted` (`corrupted` is skipped here, see stage 3), masked and unmasked, one sample and one repair round from
 Lean's errors; then `lpe report` and `lpe export --format records`. (`decoy` needs a second theorem to
 borrow an explanation from, so it is left out of a one-theorem run; in the pilot run the decoy for this
 theorem is the `flat` explanation of `Nat.findGreatest_eq_iff`.)

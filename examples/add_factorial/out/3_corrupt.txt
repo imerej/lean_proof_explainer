@@ -1,0 +1,5 @@
+## Nat.add_factorial_succ_le_factorial_add_succ
+
+(no claims in this proof)
+
+0 of 0 variants refuted by Lean

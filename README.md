@@ -43,6 +43,7 @@ For each theorem and each strategy:
 | `recursive` | the statement + an explanation built bottom-up over the proof tree |
 | `grounded` | as `recursive`, but every explainer call also sees Lean's goal state before that part of the proof and after each of its sub-steps |
 | `contrastive` | as `grounded`, plus Lean's verdict on routine alternatives (`simp`, `omega`, `linarith`, `nlinarith`, `norm_num`, `ring`, `positivity`, `aesop`) tried on the goal each explained part starts from, so the explanation can say why the part is needed or that it is routine |
+| `corrupted` | the statement + the `flat` explanation with one intermediate claim replaced by a variant (a near miss such as `≤` made `<` or a bound off by one, or the claim negated) that Lean refutes in the claim's context (control) |
 
 and, for `flat`/`recursive`/`grounded`/`contrastive`, a **masked** variant in which every library lemma name from the original
 proof (and any code block) is removed from the explanation, verbatim or spelled out (`le trans`, `LeTrans`,
@@ -77,6 +78,13 @@ Why these controls:
   explanation of the wrong theorem (the next benchmark theorem from a different file, so the pairing
   is deterministic and reuses the cached `flat` explanation). An explanation strategy is only
   conveying something about *this* proof if it beats `decoy`, not just `none`.
+- **Following the explanation.** A strong rebuilder may prove the theorem its own way and only take the
+  general direction from the explanation, or silently correct a wrong step (FaithformBench). The
+  `corrupted` control changes one claim of the `flat` explanation into a false variant and is paired
+  with `flat` in the report: if the corrupted explanation rebuilds as often, rebuild success is not
+  evidence that the explanation's content was used. The false claims come from `lpe corrupt` (below) and
+  are only used when Lean proves their negation where the claim is made, so a "corruption" that is still
+  true cannot count.
 - **Leakage.** An "explanation" that lists the exact lemmas is a disguised copy of the code. Leakage is
   reported, and the masked condition tests whether the explanation still works once names are gone.
 - **Honest checking.** A candidate proof replaces the original inside a copy of its own Mathlib file,
@@ -150,6 +158,9 @@ python -m lpe goals benchmarks/pilot.toml --theorem Commute.add_pow
                                                    # each proof step with Lean's goal state after it
 python -m lpe contrast benchmarks/pilot.toml --theorem Commute.add_pow
                                                    # what routine tactics do on each part's goal
+python -m lpe corrupt benchmarks/pilot.toml --theorem Commute.add_pow
+                                                   # near misses of each claim of the proof, and
+                                                   # whether Lean refutes them (see below)
 python -m lpe treecheck Mathlib/Data/Nat benchmarks/pilot.toml --jobs 2
                                                    # every tactic proof in these files: does the
                                                    # proof tree agree with Lean? (see below)
@@ -202,7 +213,9 @@ the best explanation per theorem (if its reward reaches `--min-reward`, default 
 whose input is the one-pass `flat` prompt, so explanations built bottom-up can be distilled into a
 one-pass explainer; `pairs` writes (chosen, rejected) explanations of the same theorem whose rewards
 differ by at least `--min-margin`. `--skip-easy` drops theorems the rebuilder proved with no
-explanation. Result rows written by older versions lack the statement and proof; pass `--bench` for them.
+explanation. With `--hard-negatives`, `pairs` also prefers each `flat` explanation over its
+`corrupted` edit (a claim Lean refutes), whatever either rebuilt, since a rebuilder that corrects the
+false claim gives both the same reward. Result rows written by older versions lack the statement and proof; pass `--bench` for them.
 No training is done here, and no real export exists yet: the pilot has not been run with real models.
 
 Goal states come from `lean/GoalStates.lean`, a small Lean program that elaborates the theorem's file
@@ -240,6 +253,28 @@ remaining goal is shown), or "fails" (with the first line of Lean's error). Chan
 `--alternatives` (comma-separated, so tactics containing commas cannot be given). Results are cached in
 `.cache/contrast/`.
 
+`lpe corrupt` finds the claims a proof states (`have h : P`, `obtain ⟨…⟩ : P`, `replace h : P`, when
+another step follows in the same block), writes up to eight variants of each (a weak inequality made
+strict or the reverse, a numeral changed by one, `+`/`-`/`*` swapped, and, bluntest, one relation negated:
+`≤` → `>`, `=` → `≠`), and asks `TryTactics.lean`, at the step after the claim, where the claim is a
+hypothesis next to everything else in scope, to prove the negation of each: `decide`, or `omega`,
+`simp_all`, `norm_num`, `linarith` or `nlinarith` after introducing the variant (each with
+`--refute-heartbeats`, default 20000). A variant is a corruption only if one of these succeeds; one that
+Lean cannot refute (for instance `b < b + c` next to `b ≤ b + c`, false only when `c = 0`) is listed as
+"not refuted" and never used. If the original claim can be refuted too, the hypotheses are contradictory
+and the claim is skipped. The `corrupted` strategy uses the first refuted variant, nearest kind first
+(`strict`, `off_by_one`, `operator`, `reverse`), then in proof order; the explainer model edits the `flat`
+explanation (the same cached sample) to assert it, and the row's trace records the claim, the variant,
+the Lean tactic that refuted it and whether the edit changed the text. Theorems without a refuted variant
+are skipped for this strategy. The report pairs `corrupted` with `flat` per theorem (rebuilt from both,
+from the real one only, from the corrupted one only) with an exact McNemar test; `export` never uses
+corrupted explanations as targets. Results are cached in `.cache/corrupt/`.
+
+Coverage is still thin. On `pilot.toml` 6 of 22 variants are refuted, on `heldout.toml` 1 of 42, and all
+of them are of the `reverse` kind: a near miss of a true claim is usually contingent (`2 < p` for a prime
+`p`) rather than false. So the control currently tests whether the rebuilder notices a claim that
+contradicts the proof, on 4 pilot and 1 held-out theorems; half of the proofs state no claim at all.
+
 All model calls are cached in `.cache/llm/`, so re-running or re-reporting is free. Each result row in
 the JSONL file keeps the full explanation, the per-node trace of the recursive pass, and the final
 candidate proof. `run` resumes an existing results file (rows already present for a theorem, strategy,
@@ -264,10 +299,12 @@ theorem's imports loaded, so memory, not cores, is usually the limit.
 
 ```
 lpe/extract.py      find a declaration in a Lean file, split statement/proof, build the proof tree
-lpe/explain.py      explanation strategies (none / decoy / flat / recursive / grounded / contrastive),
+lpe/explain.py      explanation strategies (none / decoy / flat / recursive / grounded / contrastive /
+                    corrupted),
                     leakage and masking
 lpe/goals.py        goal states per tactic (runs lean/GoalStates.lean), attached to proof-tree nodes
 lpe/contrast.py     routine alternatives tried at each part's goal (runs lean/TryTactics.lean)
+lpe/corrupt.py      near-miss variants of a proof's claims that Lean refutes (`lpe corrupt`)
 lpe/reconstruct.py  rebuild a proof from statement + explanation, with Lean-error feedback
 lpe/results.py      result rows: building them, reading them, repairing an interrupted write
 lpe/lean_check.py   splice a candidate into its original file and compile it; verdict cache
@@ -278,14 +315,15 @@ lpe/llm.py          small Anthropic / OpenAI-compatible clients with an on-disk 
 lpe/imports.py      import closures, to pick theorems that are cheap to check
 lpe/heldout.py      which theorems entered Mathlib after a date (git history of the checkout)
 lpe/treecheck.py    proof trees of whole files against Lean's tactic starts (`lpe treecheck`)
-lpe/cli.py          select · sanity · explain · goals · treecheck · contrast · run · report · export
+lpe/cli.py          select · sanity · explain · goals · treecheck · contrast · corrupt · run · report ·
+                    export
 benchmarks/         theorem lists (TOML): pilot.toml, heldout.toml (added after 2026-07-01)
 scripts/            setup_lean.sh: toolchain + Mathlib build without the release/cache servers;
                     example.py: regenerate a worked example (examples/<name>/)
 examples/           add_factorial/: the worked example linked at the top of this README
 docs/               ROADMAP.md (planned work), LOG.md (what changed when), literature.md
 lean/               Lean project pinned to Mathlib v4.36.0; GoalStates.lean (info-tree goal dump),
-                    TryTactics.lean (alternative tactics on recorded goals)
+                    TryTactics.lean (alternative tactics, or per-position tactics, on recorded goals)
 tests/              unit tests and a core-Lean fixture (no Mathlib needed)
 ```
 

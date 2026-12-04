@@ -13,6 +13,9 @@ One JSON object per (position, tactic) is printed:
      "status": "closed" | "progress" | "unchanged" | "failed" | "unavailable",
      "goals": ["..."], "error": "..."}
 
+An optional `"extra": [{"line": 12, "col": 4, "tactics": ["..."]}, ...]` adds tactics tried only at
+one position (used by `lpe/corrupt.py` to test a claim's corrupted variants where the claim is made).
+
 `progress` means the tactic succeeded but left goals (listed in `goals`); `unchanged` means it
 succeeded without changing the goal; `unavailable` means the tactic does not parse in this file
 (typically a Mathlib tactic the file does not import, which a proof in this file cannot use either).
@@ -26,10 +29,17 @@ import Lean
 
 open Lean Elab Meta
 
+structure Extra where
+  line : Nat
+  col : Nat
+  tactics : List String
+  deriving FromJson
+
 structure Probe where
   positions : List (Nat × Nat)
   tactics : List String
   maxHeartbeats : Option Nat := none  -- in thousands, as the `maxHeartbeats` option; default 50000
+  extra : Option (List Extra) := none  -- tactics tried only at one position
   deriving FromJson
 
 def ppGoals (goals : List MVarId) : MetaM (List String) :=
@@ -97,9 +107,11 @@ unsafe def main (args : List String) : IO UInt32 := do
   for msg in s.commandState.messages.toList do
     if msg.severity == .error then
       IO.eprintln (← msg.toString (includeEndPos := true))
+  let extra := probe.extra.getD []
+  let wanted := probe.positions ++ extra.map (fun e => (e.line, e.col))
   let found ← IO.mkRef #[]
   for t in s.commandState.infoState.trees do
-    collect inputCtx.fileMap probe.positions found none t
+    collect inputCtx.fileMap wanted found none t
   let mut seen : Std.HashSet (Nat × Nat × String) := {}
   for (line, col, ctx, ti) in (← found.get) do
     let goal := ti.goalsBefore.head!
@@ -107,7 +119,8 @@ unsafe def main (args : List String) : IO UInt32 := do
     let shown ← ctx.runMetaM {} (return toString (← ppGoal goal))
     if seen.contains (line, col, shown) then continue
     seen := seen.insert (line, col, shown)
-    for tac in probe.tactics do
+    let here := extra.filter (fun e => e.line == line && e.col == col) |>.flatMap (·.tactics)
+    for tac in probe.tactics ++ here do
       let (status, goals, err) ← ctx.runMetaM {} (tryOne goal tac (probe.maxHeartbeats.getD 50000))
       IO.println <| Json.compress <| Json.mkObj [
         ("line", line), ("col", col), ("tactic", tac), ("goal", shown),
